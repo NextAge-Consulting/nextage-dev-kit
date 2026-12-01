@@ -167,6 +167,7 @@ esac; }"
 
 sha256() {
     [ -f "$1" ] || { echo ""; return; }
+    local HASH
     if hash_cached "$1"; then
         printf '%s\n' "$HASH"
         return
@@ -1181,11 +1182,11 @@ load_lock_table() {
     eval "$def"
 }
 
-# dest_of / mode_of <kit-rel>: set DEST / MODE to what dest_for_kit_path /
+# dest_of / mode_of <kit-rel>: set DEST / KIT_MODE to what dest_for_kit_path /
 # mode_for_kit_path print, without the fork a $(...) costs. Both run for every kit file,
 # and both only declare locals, so running them in this shell changes nothing else.
 dest_of() { dest_for_kit_path "$1" > "$JSON_DIR/fn-out"; DEST=""; IFS= read -r DEST < "$JSON_DIR/fn-out" || true; }
-mode_of() { mode_for_kit_path "$1" > "$JSON_DIR/fn-out"; MODE=""; IFS= read -r MODE < "$JSON_DIR/fn-out" || true; }
+mode_of() { mode_for_kit_path "$1" > "$JSON_DIR/fn-out"; KIT_MODE=""; IFS= read -r KIT_MODE < "$JSON_DIR/fn-out" || true; }
 
 load_baseline_sha() {
     local dest_rel="$1"
@@ -1493,7 +1494,7 @@ if [ "$MODE" = "scan" ]; then
 
         kit_full="${KIT_PATH}/${kit_rel}"
         proj_full="${PROJECT_PATH}/${dest_rel}"
-        mode_of "$kit_rel"; file_mode=$MODE
+        mode_of "$kit_rel"; file_mode=$KIT_MODE
         lock_entry "$dest_rel"
         baseline_sha=$LOCK_SHA
         declined_sha=$LOCK_DECLINED
@@ -2196,7 +2197,7 @@ if [ "$MODE" = "finalize" ]; then
         [ -f "${PROJECT_PATH}/${dest_rel}" ] || continue
 
         is_protected_dest "$dest_rel" && continue
-        mode_of "$kit_rel"; file_mode=$MODE
+        mode_of "$kit_rel"; file_mode=$KIT_MODE
         proj_full="${PROJECT_PATH}/${dest_rel}"
         proj_sha=$(sha256 "$proj_full")
         skeleton='{}'
