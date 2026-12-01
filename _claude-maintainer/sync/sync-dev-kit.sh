@@ -97,6 +97,17 @@ if [ "$PROJECT_PATH" = "$KIT_PATH" ]; then
 fi
 
 LOCKFILE="${PROJECT_PATH}/.claude/.kit-sync.json"
+
+# A JSON value that grows with the kit — an entry per file, per migration, per template —
+# reaches jq through a file, never as an argument: Linux refuses any single argument over
+# 128 KiB (MAX_ARG_STRLEN), and macOS caps all arguments together at 1 MiB. json_file
+# writes the value and prints the path; read it with --slurpfile <name>, as $<name>[0].
+JSON_DIR=$(mktemp -d) || { echo "sync-dev-kit.sh: could not create a scratch directory" >&2; exit 1; }
+trap 'rm -rf "$JSON_DIR"' EXIT
+json_file() {
+    printf '%s' "$2" > "$JSON_DIR/$1.json" || return 1
+    printf '%s' "$JSON_DIR/$1.json"
+}
 # Only the `_<name>-project/` surfaces are scanned. `_claude-maintainer/` — this engine,
 # the migrations, and the maintainer's own surface — never syncs into a project.
 # Project-owned rules under `_claude-project/rules/project/` are matched by pattern
@@ -119,13 +130,54 @@ SKIP_LIST=(
 # Helpers
 # ---------------------------------------------------------------------------
 
+# prime_hashes <kit-file-list>: fingerprints every kit file it lists and each one's project
+# copy in one sha256sum run (xargs splits a long list), so sha256 looks them up instead of
+# starting a process per file. Only for files nothing writes during the run: --scan and
+# --finalize write no kit or project file.
+hash_cached() { return 1; }
+prime_hashes() {
+    local list="$JSON_DIR/hash-list" kit_rel dest out line h p def=""
+    : > "$list"
+    while IFS= read -r kit_rel; do
+        [ -z "$kit_rel" ] && continue
+        is_skipped "$kit_rel" && continue
+        printf '%s\0' "${KIT_PATH}/${kit_rel}" >> "$list"
+        dest_of "$kit_rel"; dest=$DEST
+        [ -n "$dest" ] && [ -f "${PROJECT_PATH}/${dest}" ] && printf '%s\0' "${PROJECT_PATH}/${dest}" >> "$list"
+    done <<< "$1"
+    [ -s "$list" ] || return 0
+    if command -v sha256sum >/dev/null 2>&1; then
+        out=$(xargs -0 sha256sum < "$list") || return 0
+    else
+        out=$(xargs -0 shasum -a 256 < "$list") || return 0
+    fi
+    while IFS= read -r line; do
+        # A name sha256sum had to escape starts with a backslash: sha256 hashes it itself.
+        case "$line" in "\\"*) continue ;; esac
+        h=${line%% *}
+        p=${line#* }
+        p=${p#[ *]}
+        printf -v p '%q' "$p"
+        def+="  $p) HASH=$h ;;"$'\n'
+    done <<< "$out"
+    eval "hash_cached() { case \"\$1\" in
+$def  *) return 1 ;;
+esac; }"
+}
+
 sha256() {
     [ -f "$1" ] || { echo ""; return; }
-    if command -v sha256sum >/dev/null 2>&1; then
-        sha256sum "$1" | awk '{print $1}'
-    else
-        shasum -a 256 "$1" | awk '{print $1}'
+    if hash_cached "$1"; then
+        printf '%s\n' "$HASH"
+        return
     fi
+    local out
+    if command -v sha256sum >/dev/null 2>&1; then
+        out=$(sha256sum "$1")
+    else
+        out=$(shasum -a 256 "$1")
+    fi
+    printf '%s\n' "${out%% *}"
 }
 
 # ─── Substitutions (project-specific placeholder resolution) ───────────────
@@ -169,6 +221,7 @@ load_substitutions() {
         if [ "$READ_ONLY" = true ]; then
             SUBSTITUTIONS_JSON=$(jq -c '. // {}' "$kit_template" 2>/dev/null) || SUBSTITUTIONS_JSON="{}"
             SUBS_BOOTSTRAP=true
+            build_substitution_script
             load_repo_kind
             return
         fi
@@ -211,31 +264,34 @@ load_substitutions() {
     # documenting 8 settings while the kit shipped 15 — the stale copy then misleads
     # the next reader. Project-specific prose does not belong in a kit comment block.
     if [ -f "$sub_file" ] && [ -f "$kit_template" ]; then
-        local merged added
-        if merged=$(jq -s '
+        # One jq: whether the merge changes the file, the keys it adds, then the merge itself
+        # as compact JSON — a line each.
+        local merged added changed res
+        if res=$(jq -r -s '
             .[0] as $kit | .[1] as $proj
             | ($kit  | with_entries(select(.key | startswith("_") | not))) as $kitvals
             | ($proj | with_entries(select(.key | startswith("_") | not))) as $projvals
             | ($kit  | with_entries(select(.key | startswith("_"))))       as $kitnotes
-            | ($kitvals + $projvals)
-              + $kitnotes
-              + (if ($proj | has("_intentionally_empty"))
-                 then { _intentionally_empty: $proj._intentionally_empty }
-                 else {} end)
-        ' "$kit_template" "$sub_file" 2>/dev/null) && [ -n "$merged" ]; then
-            if [ "$(jq -S . <<<"$merged" 2>/dev/null)" != "$(jq -S . "$sub_file" 2>/dev/null)" ]; then
-                added=$(jq -r -s '
-                    (.[0] | keys_unsorted | map(select(startswith("_") | not))) as $kit
-                    | (.[1] | keys_unsorted) as $proj
-                    | ($kit - $proj) | join(", ")
-                ' "$kit_template" "$sub_file" 2>/dev/null)
+            | (($kitvals + $projvals)
+               + $kitnotes
+               + (if ($proj | has("_intentionally_empty"))
+                  then { _intentionally_empty: $proj._intentionally_empty }
+                  else {} end)) as $merged
+            | ($merged != $proj | tostring),
+              ((($kit | keys_unsorted | map(select(startswith("_") | not))) - ($proj | keys_unsorted)) | join(", ")),
+              ($merged | tojson)
+        ' "$kit_template" "$sub_file" 2>/dev/null) && [ -n "$res" ]; then
+            changed=${res%%$'\n'*}; res=${res#*$'\n'}
+            added=${res%%$'\n'*}; merged=${res#*$'\n'}
+            if [ "$changed" = true ]; then
                 if [ "$READ_ONLY" = true ]; then
-                    SUBSTITUTIONS_JSON=$(jq -c '. // {}' <<<"$merged")
+                    SUBSTITUTIONS_JSON=$merged
                     SUBS_NEW_KEYS="$added"
+                    build_substitution_script
                     load_repo_kind
                     return
                 fi
-                printf '%s\n' "$merged" > "$sub_file"
+                jq . <<<"$merged" > "$sub_file"
                 if [ -n "$added" ]; then
                     echo "sync-dev-kit.sh: added new kit placeholder key(s) to .claude/sync-substitutions.json: ${added} — the settings walkthrough asks about them" >&2
                 else
@@ -254,6 +310,7 @@ load_substitutions() {
         SUBSTITUTIONS_JSON="{}"
     fi
 
+    build_substitution_script
     load_repo_kind
 }
 
@@ -325,51 +382,65 @@ is_app_only() {
 #       empty   → "intentionally off" (substituted to empty string → conf
 #                  ends up with real empty value → runtime treats as off)
 #   - Require string values (skip objects / arrays that appear as metadata).
+# The sed script for SUBSTITUTIONS_JSON: `s/{{KEY}}/value/g` per string entry. Built once
+# per load, in the main shell — building it runs sed twice per key, and apply_substitutions
+# runs for every kit file, inside pipelines and $(...) subshells that could not keep a
+# cache. KEY and value are escaped for sed's BRE syntax: KEY on the pattern side (only
+# brace and backslash in practice, since uppercase-underscore keys are the convention),
+# value on the replacement side (`\`, `&`, `/` must be escaped). Empty means nothing to
+# substitute.
+#
+# Every identifier-shaped key's string value is also kept as SUBST_<KEY>, which
+# subst_value reads without starting a process; dest_for_kit_path asks for one for
+# most kit files.
+SUBST_SED_SCRIPT=""
+SUBST_CACHED=""
+build_substitution_script() {
+    local key defs
+    for key in $SUBST_CACHED; do unset "SUBST_$key"; done
+    defs=$(printf '%s' "$SUBSTITUTIONS_JSON" | jq -r '
+        "SUBST_SED_SCRIPT=" + ([to_entries[] | select(.key | startswith("_") | not)
+            | select(.value != null and (.value | type) == "string")
+            | "s/{{" + (.key | gsub("(?<c>[\\]\\[\\\\/.^$*])"; "\\\(.c)")) + "}}/"
+              + (.value | gsub("(?<c>[\\\\/&])"; "\\\(.c)")) + "/g;"] | join("") | @sh),
+        (to_entries[] | select(.key | test("^[A-Za-z_][A-Za-z0-9_]*$"))
+            | "SUBST_\(.key)=\((.value // "") | if type == "string" then . else "" end | @sh)"),
+        "SUBST_CACHED=" + ([keys_unsorted[] | select(test("^[A-Za-z_][A-Za-z0-9_]*$"))] | join(" ") | @sh)')
+    eval "$defs"
+}
+
 apply_substitutions() {
-    local empty
-    empty=$(printf '%s' "$SUBSTITUTIONS_JSON" | jq -r 'length')
-    if [ "$empty" = "0" ] || [ -z "$empty" ]; then
+    if [ -z "$SUBST_SED_SCRIPT" ]; then
         cat
         return
     fi
-
-    # Build a single sed script: `s/{{KEY}}/value/g` per entry. KEY and value
-    # are escaped for sed's BRE syntax — KEY on the pattern side (only brace
-    # and backslash in practice, since uppercase-underscore keys are the
-    # convention), value on the replacement side (`\`, `&`, `/` must be
-    # escaped).
-    local sed_script=""
-    local pairs
-    pairs=$(printf '%s' "$SUBSTITUTIONS_JSON" | jq -r 'to_entries[] | select(.key | startswith("_") | not) | select(.value != null and (.value | type) == "string") | "\(.key)\t\(.value)"')
-    while IFS=$'\t' read -r key value; do
-        [ -z "$key" ] && continue
-        local k_esc v_esc
-        # Pattern-side escape: backslash + regex metas. Keys are typically
-        # safe (A-Z, _) but escape defensively.
-        k_esc=$(printf '%s' "$key" | sed 's/[][\\/.^$*]/\\&/g')
-        # Replacement-side escape: `\`, `&`, `/`.
-        v_esc=$(printf '%s' "$value" | sed 's/[\\/&]/\\&/g')
-        sed_script+="s/{{${k_esc}}}/${v_esc}/g;"
-    done <<< "$pairs"
-
-    if [ -z "$sed_script" ]; then
-        cat
-        return
-    fi
-
-    sed "$sed_script"
+    sed "$SUBST_SED_SCRIPT"
 }
 
 # sha256_substituted — SHA of a kit file AFTER placeholder substitution.
 # When SUBSTITUTIONS_JSON is empty, identical to sha256() on the raw file.
 sha256_substituted() {
-    local kit_full="$1"
+    local kit_full="$1" content
     [ -f "$kit_full" ] || { echo ""; return; }
-    if command -v sha256sum >/dev/null 2>&1; then
-        apply_substitutions < "$kit_full" | sha256sum | awk '{print $1}'
-    else
-        apply_substitutions < "$kit_full" | shasum -a 256 | awk '{print $1}'
+    # A file with no `{{` has nothing to substitute, and most kit files have none: it is
+    # fingerprinted as it is. `read` is a builtin, so the check starts no process; it
+    # returns 0 only when it stopped at a NUL before the end, and such a file is
+    # substituted as before rather than judged on a partial read.
+    if [ -z "$SUBST_SED_SCRIPT" ]; then
+        sha256 "$kit_full"
+        return
     fi
+    if ! IFS= read -r -d '' content < "$kit_full" && [[ $content != *'{{'* ]]; then
+        sha256 "$kit_full"
+        return
+    fi
+    local out
+    if command -v sha256sum >/dev/null 2>&1; then
+        out=$(apply_substitutions < "$kit_full" | sha256sum)
+    else
+        out=$(apply_substitutions < "$kit_full" | shasum -a 256)
+    fi
+    printf '%s\n' "${out%% *}"
 }
 
 # ─── settings.json canonicalization ────────────────────────────────────────
@@ -636,11 +707,13 @@ has_region_markers() {
 }
 
 sha256_stdin() {
+    local out
     if command -v sha256sum >/dev/null 2>&1; then
-        sha256sum | awk '{print $1}'
+        out=$(sha256sum)
     else
-        shasum -a 256 | awk '{print $1}'
+        out=$(shasum -a 256)
     fi
+    printf '%s\n' "${out%% *}"
 }
 
 # ─── Action pins ───────────────────────────────────────────────────────────
@@ -717,22 +790,18 @@ pin_awk() {
 # file, action refs removed for a workflow. Empty on malformed region markers
 # (reason on stderr).
 file_skeleton() {
-    local kit_rel="$1" file="$2" out blanked
-    out=$(mktemp)
+    local kit_rel="$1" src="$2" out="$JSON_DIR/skeleton" blanked="$JSON_DIR/skeleton-blanked"
     if [ "$(mode_for_kit_path "$kit_rel")" = "merge" ]; then
-        if ! region_awk blank "$(region_syntax "$kit_rel")" "$file" > "$out"; then
-            rm -f "$out"; echo ""; return
+        if ! region_awk blank "$(region_syntax "$kit_rel")" "$src" > "$out"; then
+            echo ""; return
         fi
-    else
-        cat "$file" > "$out"
+        src="$out"
     fi
     if carries_pins "$kit_rel"; then
-        blanked=$(mktemp)
-        pin_awk blank "$out" > "$blanked"
-        mv "$blanked" "$out"
+        pin_awk blank "$src" > "$blanked"
+        src="$blanked"
     fi
-    sha256_stdin < "$out"
-    rm -f "$out"
+    sha256_stdin < "$src"
 }
 
 # compose_kit <kit-rel> <substituted-kit-file> <project-file> — what applying
@@ -760,7 +829,13 @@ compose_kit() {
 # Read one substitution value. Empty when the key is absent, null, or blank —
 # which is how a project says "this does not apply to me".
 subst_value() {
-    printf '%s' "$SUBSTITUTIONS_JSON" | jq -r --arg k "$1" '.[$k] // "" | if type == "string" then . else "" end'
+    case "$1" in
+        "" | [0-9]* | *[!A-Za-z0-9_]*)
+            printf '%s' "$SUBSTITUTIONS_JSON" | jq -r --arg k "$1" '.[$k] // "" | if type == "string" then . else "" end' ;;
+        *)
+            local var="SUBST_$1"
+            printf '%s\n' "${!var}" ;;
+    esac
 }
 
 # Whether a key is the deliberate blank: present, empty, and listed in `_intentionally_empty`.
@@ -1076,6 +1151,42 @@ gitignore_rule_in_effect() {
     fi
 }
 
+# json_str <var> <text>: sets <var> to <text> as a JSON string literal, without starting a
+# process. Escapes the backslash, the quote, newline, tab and carriage return; any other
+# control character makes the scan's final jq fail, loudly.
+json_str() {
+    local t=${2//\\/\\\\}
+    t=${t//\"/\\\"}
+    t=${t//$'\n'/\\n}
+    t=${t//$'\t'/\\t}
+    t=${t//$'\r'/\\r}
+    printf -v "$1" '"%s"' "$t"
+}
+
+# The scan reads the lockfile once: lock_entry <dest> sets LOCK_SHA and LOCK_DECLINED, as
+# load_baseline_sha and load_declined_sha would print them, from a `case` built from every
+# entry — a jq per file per lookup was most of a scan's time.
+load_lock_table() {
+    local def
+    if [ ! -f "$LOCKFILE" ]; then
+        lock_entry() { LOCK_SHA=""; LOCK_DECLINED=""; }
+        return
+    fi
+    def=$(jq -r '
+        "lock_entry() { case \"$1\" in",
+        ((.files // {}) | to_entries[]
+         | "  \(.key | @sh)) LOCK_SHA=\((.value // "") | if type == "object" then (.sha // "") else . end | tostring | @sh); LOCK_DECLINED=\((.value // "") | if type == "object" and (.declined // false) then (.sha // "") else "" end | tostring | @sh) ;;"),
+        "  *) LOCK_SHA=\"\"; LOCK_DECLINED=\"\" ;;",
+        "esac; }"' "$LOCKFILE") || { echo "sync-dev-kit.sh: could not read $LOCKFILE" >&2; exit 5; }
+    eval "$def"
+}
+
+# dest_of / mode_of <kit-rel>: set DEST / MODE to what dest_for_kit_path /
+# mode_for_kit_path print, without the fork a $(...) costs. Both run for every kit file,
+# and both only declare locals, so running them in this shell changes nothing else.
+dest_of() { dest_for_kit_path "$1" > "$JSON_DIR/fn-out"; DEST=""; IFS= read -r DEST < "$JSON_DIR/fn-out" || true; }
+mode_of() { mode_for_kit_path "$1" > "$JSON_DIR/fn-out"; MODE=""; IFS= read -r MODE < "$JSON_DIR/fn-out" || true; }
+
 load_baseline_sha() {
     local dest_rel="$1"
     [ -f "$LOCKFILE" ] || { echo ""; return; }
@@ -1266,16 +1377,25 @@ uncommitted_migrations() {
 pending_migrations() {
     local scope="${1:-all}" since added carried ahead="" ran name seen=" "
     [ -f "$LOCKFILE" ] || return 0
-    since=$(jq -r '.lastSyncedCommit // ""' "$LOCKFILE")
+    # One read of the lockfile: the commit, then what ran, then what was carried, a line
+    # each. The trailing x keeps empty last lines, which $(...) would strip.
+    local lock_fields
+    lock_fields=$(jq -r '(.lastSyncedCommit // ""),
+        ((.migrationsDone // []) + (.migrationsRunAhead // []) | join(" ")),
+        ((.pendingMigrations // [])[])' "$LOCKFILE" && printf x)
+    lock_fields=${lock_fields%x}
+    since=${lock_fields%%$'\n'*}
+    lock_fields=${lock_fields#*$'\n'}
+    ran=" ${lock_fields%%$'\n'*} "
+    lock_fields=${lock_fields#*$'\n'}
+    carried=${lock_fields%$'\n'}
     if ! added=$(migrations_added_since "$since"); then
         echo "sync-dev-kit.sh: this project's lastSyncedCommit ($since) is not in the kit's history, so the migrations since then cannot be read. Pull the kit, or correct the lockfile by hand." >&2
         return 1
     fi
-    carried=$(jq -r '(.pendingMigrations // [])[]' "$LOCKFILE")
     if [ "$scope" = "all" ] && [ -n "$since" ] && is_maintainer_machine; then
         ahead=$(uncommitted_migrations)
     fi
-    ran=" $(jq -r '((.migrationsDone // []) + (.migrationsRunAhead // [])) | join(" ")' "$LOCKFILE") "
     while IFS= read -r name; do
         [ -z "$name" ] && continue
         case "$seen" in *" $name "*) continue ;; esac
@@ -1304,7 +1424,7 @@ if [ "$MODE" = "scan" ]; then
     fi
     # Migrations the kit's HEAD does not hold. On a maintainer's machine each one not yet
     # run is also in migrations_pending; anywhere else none runs.
-    UNCOMMITTED_MIGRATIONS=$(uncommitted_migrations | jq -R -s -c '[split("\n")[] | select(. != "")]')
+    UNCOMMITTED_MIGRATIONS=$(uncommitted_migrations || true)
 
     KIT_BEHIND=false
     git fetch origin >/dev/null 2>&1 || true
@@ -1315,7 +1435,7 @@ if [ "$MODE" = "scan" ]; then
         [ "$LOCAL" = "$BASE" ] && KIT_BEHIND=true
     fi
 
-    KIT_COMMIT=$(git rev-parse HEAD 2>/dev/null || echo "")
+    KIT_COMMIT=$LOCAL
 
     cd "$PROJECT_PATH"
 
@@ -1329,15 +1449,25 @@ if [ "$MODE" = "scan" ]; then
 
     load_patches
 
-    FILE_ENTRIES="[]"
-    UNMAPPED="[]"
-    UNCONFIGURED="[]"
+    load_lock_table
+    prime_hashes "$KIT_FILES"
+    # One JSON object per line, read by the report's one jq as its file list; DEST_SEEN
+    # lists each destination, for the removed-kit check.
+    ROWS="$JSON_DIR/rows.jsonl"; : > "$ROWS"
+    DEST_SEEN=$'\n'
+    # Set by json_str for each row.
+    j_kit="" j_dest="" j_state="" j_mode="" j_ksha="" j_psha="" j_bsha="" j_detail=""
+    # Line lists — UNCONFIGURED's lines are "<kit path><TAB><key>" — that the report's one
+    # jq turns into JSON; KIT_ROWS counts the rows the kit's own files wrote.
+    UNMAPPED=""
+    UNCONFIGURED=""
+    KIT_ROWS=0
     REPO_KIND_SKIPPED=0
     while IFS= read -r kit_rel; do
         [ -z "$kit_rel" ] && continue
         is_skipped "$kit_rel" && continue
 
-        dest_rel=$(dest_for_kit_path "$kit_rel")
+        dest_of "$kit_rel"; dest_rel=$DEST
         if [ -z "$dest_rel" ]; then
             # Either the project deliberately has no home for it (its
             # destination key is empty) or the kit forgot a mapping. Both are
@@ -1348,13 +1478,13 @@ if [ "$MODE" = "scan" ]; then
                 # wholesale, and naming each file would bury the report.
                 REPO_KIND_SKIPPED=$((REPO_KIND_SKIPPED + 1))
             elif [ -n "$dest_key" ]; then
-                UNCONFIGURED=$(jq -c --arg p "$kit_rel" --arg k "$dest_key" '. + [{kit_path: $p, key: $k}]' <<<"$UNCONFIGURED")
+                UNCONFIGURED+="$kit_rel"$'\t'"$dest_key"$'\n'
             else
                 case "$kit_rel" in
                     # Not a file: --apply-gitignore reads its lines.
                     _claude-project/templates/.gitignore-additions) ;;
                     _claude-project/templates/*)
-                        UNMAPPED=$(jq -c --arg p "$kit_rel" '. + [$p]' <<<"$UNMAPPED") ;;
+                        UNMAPPED+="$kit_rel"$'\n' ;;
                 esac
             fi
             continue
@@ -1363,9 +1493,10 @@ if [ "$MODE" = "scan" ]; then
 
         kit_full="${KIT_PATH}/${kit_rel}"
         proj_full="${PROJECT_PATH}/${dest_rel}"
-        file_mode=$(mode_for_kit_path "$kit_rel")
-        baseline_sha=$(load_baseline_sha "$dest_rel")
-        declined_sha=$(load_declined_sha "$dest_rel")
+        mode_of "$kit_rel"; file_mode=$MODE
+        lock_entry "$dest_rel"
+        baseline_sha=$LOCK_SHA
+        declined_sha=$LOCK_DECLINED
         state=""
         detail=""
         owned_edit=false
@@ -1381,11 +1512,10 @@ if [ "$MODE" = "scan" ]; then
             proj_sha=$(sha256_settings_proj "$proj_full")
         elif [ "$file_mode" = "merge" ] || carries_pins "$kit_rel"; then
             syn=$(region_syntax "$kit_rel")
-            tmp_kit=$(mktemp)
+            tmp_kit="$JSON_DIR/scan-kit"
             apply_substitutions < "$kit_full" > "$tmp_kit"
             kit_skel=$(file_skeleton "$kit_rel" "$tmp_kit")
             if [ -z "$kit_skel" ]; then
-                rm -f "$tmp_kit"
                 echo "sync-dev-kit.sh: the kit's $kit_rel has malformed region markers — fix the kit before syncing" >&2
                 exit 5
             fi
@@ -1398,8 +1528,8 @@ if [ "$MODE" = "scan" ]; then
                     # the regions by hand.
                     state="merge-unmarked"
                 else
-                    tmp_merged=$(mktemp)
-                    tmp_err=$(mktemp)
+                    tmp_merged="$JSON_DIR/scan-merged"
+                    tmp_err="$JSON_DIR/scan-err"
                     if compose_kit "$kit_rel" "$tmp_kit" "$proj_full" > "$tmp_merged" 2> "$tmp_err"; then
                         kit_sha=$(sha256 "$tmp_merged")
                         proj_skel=$(file_skeleton "$kit_rel" "$proj_full")
@@ -1433,12 +1563,10 @@ if [ "$MODE" = "scan" ]; then
                         fi
                     else
                         state="merge-invalid"
-                        detail=$(cat "$tmp_err")
+                        detail=$(< "$tmp_err")
                     fi
-                    rm -f "$tmp_merged" "$tmp_err"
                 fi
             fi
-            rm -f "$tmp_kit"
         else
             kit_sha=$(sha256_substituted "$kit_full")
             proj_sha=$(sha256 "$proj_full")
@@ -1535,95 +1663,97 @@ if [ "$MODE" = "scan" ]; then
             fi
         fi
 
-        FILE_ENTRIES=$(echo "$FILE_ENTRIES" | jq \
-            --arg kit_path "$kit_rel" \
-            --arg dest_path "$dest_rel" \
-            --arg state "$state" \
-            --arg mode "$file_mode" \
-            --arg kit_sha "$kit_sha" \
-            --arg proj_sha "$proj_sha" \
-            --arg baseline_sha "$baseline_sha" \
-            --arg detail "$detail" \
-            --argjson patch "$patch_json" \
-            '. + [{kit_path: $kit_path, dest_path: $dest_path, state: $state, mode: $mode, kit_sha: $kit_sha, project_sha: $proj_sha, baseline_sha: $baseline_sha}
-                  + (if $detail == "" then {} else {detail: $detail} end)
-                  + (if $patch == null then {} else {patch: $patch} end)]')
+        json_str j_kit "$kit_rel"; json_str j_dest "$dest_rel"; json_str j_state "$state"
+        json_str j_mode "$file_mode"; json_str j_ksha "$kit_sha"; json_str j_psha "$proj_sha"
+        json_str j_bsha "$baseline_sha"
+        row="{\"kit_path\":$j_kit,\"dest_path\":$j_dest,\"state\":$j_state,\"mode\":$j_mode,\"kit_sha\":$j_ksha,\"project_sha\":$j_psha,\"baseline_sha\":$j_bsha"
+        if [ -n "$detail" ]; then json_str j_detail "$detail"; row+=",\"detail\":$j_detail"; fi
+        [ "$patch_json" = "null" ] || row+=",\"patch\":$patch_json"
+        printf '%s}\n' "$row" >> "$ROWS"
+        KIT_ROWS=$((KIT_ROWS + 1))
+        DEST_SEEN+="$dest_rel"$'\n'
     done <<< "$KIT_FILES"
-
-    # Register entries that sanction nothing: the file now matches the kit,
-    # was never kit-owned, or is project-owned already. Each is reported so the
-    # entry is removed and its project issue closed.
-    STALE_PATCHES=$(jq -c --argjson files "$FILE_ENTRIES" '
-        [ .patches[] as $p
-          | ($files | map(select(.dest_path == $p.path)) | first) as $f
-          | select(($f.state // "") != "patched")
-          | $p + {current_state: ($f.state // "not-kit-managed"), current_mode: ($f.mode // "")} ]
-    ' <<<"$PATCHES_JSON")
 
     # Removed-from-kit: files in lockfile not present in kit
     if [ -f "$LOCKFILE" ]; then
         LOCKED_FILES=$(jq -r '.files | keys[]' "$LOCKFILE" 2>/dev/null || echo "")
         while IFS= read -r dest_rel; do
             [ -z "$dest_rel" ] && continue
-            still_in_kit=$(echo "$FILE_ENTRIES" | jq --arg d "$dest_rel" 'any(.[]; .dest_path == $d)')
+            case "$DEST_SEEN" in
+                *$'\n'"$dest_rel"$'\n'*) still_in_kit=true ;;
+                *) still_in_kit=false ;;
+            esac
             # Nothing maps here and the project has no such file — a declined
             # seed, a destination a substitution gate now skips: nothing to
             # remove. --finalize drops the entry.
             if [ "$still_in_kit" = "false" ] && [ -e "${PROJECT_PATH}/${dest_rel}" ]; then
                 proj_full="${PROJECT_PATH}/${dest_rel}"
                 proj_sha=$(sha256 "$proj_full")
-                baseline_sha=$(load_baseline_sha "$dest_rel")
-                FILE_ENTRIES=$(echo "$FILE_ENTRIES" | jq \
-                    --arg dest_path "$dest_rel" \
-                    --arg proj_sha "$proj_sha" \
-                    --arg baseline_sha "$baseline_sha" \
-                    '. + [{kit_path: "", dest_path: $dest_path, state: "removed-kit", kit_sha: "", project_sha: $proj_sha, baseline_sha: $baseline_sha}]')
+                lock_entry "$dest_rel"
+                json_str j_dest "$dest_rel"; json_str j_psha "$proj_sha"; json_str j_bsha "$LOCK_SHA"
+                printf '{"kit_path":"","dest_path":%s,"state":"removed-kit","kit_sha":"","project_sha":%s,"baseline_sha":%s}\n' \
+                    "$j_dest" "$j_psha" "$j_bsha" >> "$ROWS"
             fi
         done <<< "$LOCKED_FILES"
     fi
 
     if ! MIGRATIONS=$(pending_migrations); then exit 5; fi
-    MIGRATIONS_JSON=$(printf '%s\n' "$MIGRATIONS" | jq -R -s -c --arg dir "${KIT_PATH}/${MIGRATIONS_DIR}" \
-        '[split("\n")[] | select(. != "") | {name: ., prompt: ($dir + "/" + . + "/PROMPT.md")}]')
 
     GITIGNORE_ADDITIONS_FILE="${KIT_PATH}/_claude-project/templates/.gitignore-additions"
-    MISSING_ENTRIES="[]"
+    MISSING_ENTRIES=""
     if [ -f "$GITIGNORE_ADDITIONS_FILE" ]; then
         while IFS= read -r line; do
             [ -z "$line" ] && continue
             case "$line" in \#*) continue ;; esac
             if ! gitignore_rule_in_effect "$line"; then
-                MISSING_ENTRIES=$(echo "$MISSING_ENTRIES" | jq --arg e "$line" '. + [$e]')
+                MISSING_ENTRIES+="$line"$'\n'
             fi
         done < "$GITIGNORE_ADDITIONS_FILE"
     fi
 
-    # Keys the Step 1.5 walkthrough would ask about: empty, and not deliberately so.
-    UNDECIDED=$(printf '%s' "$SUBSTITUTIONS_JSON" | jq -c '
-        (._intentionally_empty // []) as $off
-        | [to_entries[] | select(.key | startswith("_") | not)
-           | select(.value == "") | select(.key as $k | $off | index($k) | not) | .key]')
-
-    NEW_KEYS_JSON=$(jq -n -c --arg k "$SUBS_NEW_KEYS" '$k | split(", ") | map(select(. != ""))')
-
+    # The report, in one jq. stale_patches: register entries that sanction nothing — the
+    # file now matches the kit, was never kit-owned, or is project-owned already — judged
+    # against the kit's own rows; each is reported so the entry is removed and its project
+    # issue closed. substitutions_undecided: the keys the Step 1.5 walkthrough would ask
+    # about — empty, and not deliberately so.
     jq -n \
-        --argjson undecided "$UNDECIDED" \
+        --slurpfile files "$ROWS" \
+        --argjson kit_rows "$KIT_ROWS" \
+        --slurpfile patches "$(json_file patches "$PATCHES_JSON")" \
+        --slurpfile subs "$(json_file subs "$SUBSTITUTIONS_JSON")" \
         --argjson subs_bootstrap "$SUBS_BOOTSTRAP" \
-        --argjson subs_new_keys "$NEW_KEYS_JSON" \
+        --arg subs_new_keys "$SUBS_NEW_KEYS" \
         --arg kit_path "$KIT_PATH" \
         --arg kit_commit "$KIT_COMMIT" \
         --argjson kit_clean "$KIT_CLEAN" \
         --argjson kit_behind "$KIT_BEHIND" \
-        --argjson files "$FILE_ENTRIES" \
-        --argjson gitignore_missing "$MISSING_ENTRIES" \
-        --argjson unmapped "$UNMAPPED" \
-        --argjson unconfigured "$UNCONFIGURED" \
-        --argjson stale_patches "$STALE_PATCHES" \
-        --argjson migrations "$MIGRATIONS_JSON" \
-        --argjson migrations_uncommitted "$UNCOMMITTED_MIGRATIONS" \
+        --arg gitignore_missing "$MISSING_ENTRIES" \
+        --arg unmapped "$UNMAPPED" \
+        --arg unconfigured "$UNCONFIGURED" \
+        --arg migrations "$MIGRATIONS" \
+        --arg migrations_dir "${KIT_PATH}/${MIGRATIONS_DIR}" \
+        --arg migrations_uncommitted "$UNCOMMITTED_MIGRATIONS" \
         --arg repo_kind "$REPO_KIND" \
-        --argjson repo_kind_skipped "$REPO_KIND_SKIPPED" \
-        '{kit_path: $kit_path, kit_commit: $kit_commit, kit_clean: $kit_clean, kit_behind_remote: $kit_behind, repo_kind: $repo_kind, skipped_by_repo_kind: $repo_kind_skipped, files: $files, gitignore_additions_missing: $gitignore_missing, unmapped_templates: $unmapped, skipped_unconfigured: $unconfigured, stale_patches: $stale_patches, migrations_pending: $migrations, migrations_uncommitted: $migrations_uncommitted, substitutions_bootstrap: $subs_bootstrap, substitutions_new_keys: $subs_new_keys, substitutions_undecided: $undecided}'
+        --argjson repo_kind_skipped "$REPO_KIND_SKIPPED" '
+        def lines($s): $s | split("\n") | map(select(. != ""));
+        $files[0:$kit_rows] as $kit_files
+        | $subs[0] as $subs
+        | {kit_path: $kit_path, kit_commit: $kit_commit, kit_clean: $kit_clean, kit_behind_remote: $kit_behind,
+           repo_kind: $repo_kind, skipped_by_repo_kind: $repo_kind_skipped, files: $files,
+           gitignore_additions_missing: lines($gitignore_missing),
+           unmapped_templates: lines($unmapped),
+           skipped_unconfigured: [lines($unconfigured)[] | split("\t") | {kit_path: .[0], key: .[1]}],
+           stale_patches: [ $patches[0].patches[] as $p
+               | ($kit_files | map(select(.dest_path == $p.path)) | first) as $f
+               | select(($f.state // "") != "patched")
+               | $p + {current_state: ($f.state // "not-kit-managed"), current_mode: ($f.mode // "")} ],
+           migrations_pending: [lines($migrations)[] | {name: ., prompt: ($migrations_dir + "/" + . + "/PROMPT.md")}],
+           migrations_uncommitted: lines($migrations_uncommitted),
+           substitutions_bootstrap: $subs_bootstrap,
+           substitutions_new_keys: ($subs_new_keys | split(", ") | map(select(. != ""))),
+           substitutions_undecided: (($subs._intentionally_empty // []) as $off
+               | [$subs | to_entries[] | select(.key | startswith("_") | not)
+                  | select(.value == "") | select(.key as $k | $off | index($k) | not) | .key])}'
 
     exit 0
 fi
@@ -2049,20 +2179,24 @@ if [ "$MODE" = "finalize" ]; then
     [ -d "${KIT_PATH}/_github-project" ] && KIT_DIRS+=("_github-project")
     [ -d "${KIT_PATH}/_gemini-project" ] && KIT_DIRS+=("_gemini-project")
     ALL_KIT_FILES=$(cd "$KIT_PATH" && find "${KIT_DIRS[@]}" -type f ! -name ".DS_Store" 2>/dev/null | sort)
+    prime_hashes "$ALL_KIT_FILES"
 
-    BACKFILL="{}"
-    BACKFILL_N=0
-    MAPPED="[]"
+    # Each matching file is a line {k, e} in BF_ROWS; one jq at the end keeps those the
+    # lockfile does not already hold. MAPPED_SEEN lists every destination the kit maps.
+    BF_ROWS="$JSON_DIR/backfill.jsonl"; : > "$BF_ROWS"
+    MAPPED_SEEN=$'\n'
+    # Set by json_str for each row.
+    j_sha="" j_mode="" j_dest=""
     while IFS= read -r kit_rel; do
         [ -z "$kit_rel" ] && continue
         is_skipped "$kit_rel" && continue
-        dest_rel=$(dest_for_kit_path "$kit_rel")
+        dest_of "$kit_rel"; dest_rel=$DEST
         [ -z "$dest_rel" ] && continue
-        MAPPED=$(jq -c --arg d "$dest_rel" '. + [$d]' <<<"$MAPPED")
+        MAPPED_SEEN+="$dest_rel"$'\n'
         [ -f "${PROJECT_PATH}/${dest_rel}" ] || continue
 
         is_protected_dest "$dest_rel" && continue
-        file_mode=$(mode_for_kit_path "$kit_rel")
+        mode_of "$kit_rel"; file_mode=$MODE
         proj_full="${PROJECT_PATH}/${dest_rel}"
         proj_sha=$(sha256 "$proj_full")
         skeleton='{}'
@@ -2094,28 +2228,36 @@ if [ "$MODE" = "finalize" ]; then
         fi
         [ -n "$kit_sha" ] && [ "$kit_sha" = "$proj_sha" ] || continue
 
-        entry=$(jq -c -n --arg v "$kit_sha" --arg m "$file_mode" --argjson s "$skeleton" '{sha: $v, mode: $m} + $s')
-        jq -e --arg k "$dest_rel" --argjson e "$entry" '.files[$k] == $e' "$LOCKFILE" >/dev/null && continue
-
-        BACKFILL=$(jq -c --arg k "$dest_rel" --argjson e "$entry" '. + {($k): $e}' <<<"$BACKFILL")
-        BACKFILL_N=$((BACKFILL_N + 1))
+        json_str j_sha "$kit_sha"; json_str j_mode "$file_mode"; json_str j_dest "$dest_rel"
+        if [ "$skeleton" = '{}' ]; then
+            entry="{\"sha\":$j_sha,\"mode\":$j_mode}"
+        else
+            entry=$(jq -c -n --arg v "$kit_sha" --arg m "$file_mode" --argjson s "$skeleton" '{sha: $v, mode: $m} + $s')
+        fi
+        printf '{"k":%s,"e":%s}\n' "$j_dest" "$entry" >> "$BF_ROWS"
     done <<< "$ALL_KIT_FILES"
+    lock_now="$LOCKFILE"; [ -f "$lock_now" ] || lock_now=$(json_file lock_now '{}')
+    BACKFILL=$(jq -c -s --slurpfile lock "$lock_now" \
+        'reduce .[] as $r ({}; if ($lock[0].files // {})[$r.k] == $r.e then . else . + {($r.k): $r.e} end)' "$BF_ROWS")
+    BACKFILL_N=$(jq 'length' <<<"$BACKFILL")
 
     # An entry nothing in the kit maps to, for a file the project does not
     # have, records nothing: the scan skips it, and it is dropped here.
-    STALE="[]"
+    STALE_LINES=""
     while IFS= read -r dest_rel; do
         [ -z "$dest_rel" ] && continue
         [ -e "${PROJECT_PATH}/${dest_rel}" ] && continue
-        jq -e --arg d "$dest_rel" 'index($d) == null' <<<"$MAPPED" >/dev/null || continue
-        STALE=$(jq -c --arg d "$dest_rel" '. + [$d]' <<<"$STALE")
+        case "$MAPPED_SEEN" in *$'\n'"$dest_rel"$'\n'*) continue ;; esac
+        STALE_LINES+="$dest_rel"$'\n'
     done <<< "$(jq -r '.files | keys[]' "$LOCKFILE" 2>/dev/null)"
+    STALE=$(printf '%s' "$STALE_LINES" | jq -R -s -c 'split("\n") | map(select(. != ""))')
 
     tmp=$(mktemp)
     jq --arg repo "$KIT_REMOTE" --arg commit "$KIT_COMMIT" --arg ts "$NOW" \
-        --argjson backfill "$BACKFILL" --argjson stale "$STALE" --argjson unrun "$UNRUN_JSON" \
-        --argjson ahead "$AHEAD" \
-        '.kitRepo = $repo | .lastSyncedCommit = $commit | .lastSyncedAt = $ts
+        --slurpfile backfill "$(json_file backfill "$BACKFILL")" --slurpfile stale "$(json_file stale "$STALE")" \
+        --slurpfile unrun "$(json_file unrun "$UNRUN_JSON")" --slurpfile ahead "$(json_file ahead "$AHEAD")" \
+        '$backfill[0] as $backfill | $stale[0] as $stale | $unrun[0] as $unrun | $ahead[0] as $ahead
+         | .kitRepo = $repo | .lastSyncedCommit = $commit | .lastSyncedAt = $ts
          | .files = ((.files + $backfill) | with_entries(select(.key as $k | $stale | index($k) == null)))
          | del(.migrationsDone)
          | if ($unrun | length) > 0 then .pendingMigrations = $unrun else del(.pendingMigrations) end

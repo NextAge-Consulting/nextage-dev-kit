@@ -74,7 +74,7 @@ function pick(kind: string, named: string | undefined, names: string[]): string 
  */
 async function migrateBranch(dir: string, file: string, label: string, url: string): Promise<void> {
   try {
-    const config = (await import(pathToFileURL(resolve(dir, file)).href)).default as {
+    const config = (await import(/* @vite-ignore */ pathToFileURL(resolve(dir, file)).href)).default as {
       dialect?: string;
       out?: string;
       migrations?: { table?: string; schema?: string };

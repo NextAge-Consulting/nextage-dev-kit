@@ -626,4 +626,35 @@ printf '{not json' > "$PROJ/.claude/.kit-patches.json"
 run --scan >/dev/null 2>&1; rc=$?
 [ "$rc" -eq 5 ] && ok "invalid register fails the scan" || bad "invalid register (rc=$rc)"
 
+# ─── A kit too large to pass as one argument (Linux's 128 KiB cap) ───────
+# The wrapper refuses any single argument over 128 KiB, as Linux does (MAX_ARG_STRLEN),
+# so the scan's per-file list and finalize's backfill are proven to reach jq another way
+# on every platform.
+REAL_JQ=$(command -v jq)
+mkdir -p "$tmp/linux-bin"
+cat > "$tmp/linux-bin/jq" <<EOF
+#!/bin/bash
+for a in "\$@"; do [ \${#a} -gt 131072 ] && { echo "jq: Argument list too long" >&2; exit 126; }; done
+exec "$REAL_JQ" "\$@"
+EOF
+chmod +x "$tmp/linux-bin/jq"
+# Size comes from long paths, not many files: each entry carries its path twice, so a
+# deep folder of long names crosses 128 KiB at a fraction of the files.
+BIG="$tmp/big"; (cd "$tmp" && mkdir big && cd big && git init -q -b main .)
+seg=$(printf 'x%.0s' $(seq 1 180)); long="$seg/$seg/$seg/$seg"
+mkdir -p "$KIT/_claude-project/rules/$long" "$BIG/.claude/rules/$long"
+for i in $(seq 1 180); do
+    printf 'rule %s\n' "$i" > "$KIT/_claude-project/rules/$long/r$i.md"
+    cp "$KIT/_claude-project/rules/$long/r$i.md" "$BIG/.claude/rules/$long/"
+done
+kit_commit "a large kit"
+out=$( (cd "$BIG" && PATH="$tmp/linux-bin:$PATH" /bin/bash "$S" --scan 2>"$tmp/err") ); rc=$?
+[ "$rc" -eq 0 ] && [ "$(jq '[.files[] | select(.dest_path | contains("'"$seg"'"))] | length' <<<"$out")" -eq 180 ] \
+    && [ "$(printf '%s' "$out" | jq -c .files | wc -c)" -gt 131072 ] \
+    && ok "scan: a file list over 128 KiB reaches jq without an argument too long" || bad "large scan (rc=$rc): $(cat "$tmp/err")"
+(cd "$BIG" && PATH="$tmp/linux-bin:$PATH" /bin/bash "$S" --finalize >/dev/null 2>"$tmp/err"); rc=$?
+[ "$rc" -eq 0 ] && [ "$(jq '[.files | keys[] | select(contains("'"$seg"'"))] | length' "$BIG/.claude/.kit-sync.json")" -eq 180 ] \
+    && [ "$(jq -c .files "$BIG/.claude/.kit-sync.json" | wc -c)" -gt 131072 ] \
+    && ok "finalize: a backfill over 128 KiB reaches jq without an argument too long" || bad "large finalize (rc=$rc): $(cat "$tmp/err")"
+
 exit "$fail"
