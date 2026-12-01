@@ -35,6 +35,9 @@ loadDotenv({ path: resolve(repoRoot, ".env"), processEnv: envSandbox, quiet: tru
 // workflow cannot name a secret known only at run time. Only the declared keys are taken
 // from it, and it is removed before any worker spawns, so no test sees the rest.
 const ciSecrets: Record<string, string> = process.env.TEST_SECRETS ? JSON.parse(process.env.TEST_SECRETS) : {};
+if (typeof ciSecrets !== "object" || ciSecrets === null || Array.isArray(ciSecrets)) {
+  throw new Error("vitest.config.ts: TEST_SECRETS is not a JSON object of secrets — CI sets it to toJSON(secrets).");
+}
 delete process.env.TEST_SECRETS;
 const settings = JSON.parse(readFileSync(resolve(repoRoot, ".claude/sync-substitutions.json"), "utf8"));
 const dbEngine = settings.DB_ENGINE;
@@ -78,6 +81,8 @@ export default defineConfig(async () => {
   // the database it created or checked. Workers inherit what is set here.
   const envKeys = project.envKeys ?? [];
   for (const key of envKeys) {
+    // `||`, not `??`: an empty value falls through to the next source. A secret the
+    // repository lacks reaches CI as "", and .env may keep an empty key a loader fills.
     const value = process.env[key] || ciSecrets[key] || envSandbox[key];
     if (value) process.env[key] = value;
   }
