@@ -238,9 +238,9 @@ jq -r '.DB_ENGINE // ""' .claude/sync-substitutions.json
 ```
 
 **Confirm the integration project actually ran.** On PostgreSQL it is dropped when it
-cannot reach its database — when `NEON_API_KEY` or `NEON_PROJECT_ID` is missing from `.env`
-and from any loader the project's test scripts run through — and `npm test` still exits
-green. On SQL Server it is dropped only in CI with
+cannot reach its database — when `NEON_API_KEY` or `NEON_PROJECT_ID` is missing from
+`test/project.ts` `envKeys`, or from `.env` and any loader the project's test scripts run
+through — and `npm test` still exits green. On SQL Server it is dropped only in CI with
 `INTEGRATION_CI_OFF` declared: a missing `DB_*` key makes the harness refuse and the run
 fail, saying which keys to set. Run it as `NO_COLOR=1 npm test` and read the per-file
 output for `|integration|` labels — with colour on, vitest prints each label as a badge

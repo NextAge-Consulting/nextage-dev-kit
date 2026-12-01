@@ -106,8 +106,9 @@ the whole suite before it bumps anything, unless `main`'s exact code already pas
 the project owner. Write the reason as the value of `INTEGRATION_COMMIT_OFF`,
 `INTEGRATION_CI_OFF` or `INTEGRATION_DEPLOY_OFF` in `.claude/sync-substitutions.json`;
 the gate prints it when it stands down. The usual reason is reach: CI or the deploy machine
-can't get to the test database. Set all three and the project needs no integration tests. On Postgres, CI needs the `NEON_API_KEY` and
-`NEON_PROJECT_ID` secrets. (`testing.md` §3)
+can't get to the test database. Set all three and the project needs no integration tests. CI needs a repository secret for every key `test/project.ts`
+declares in `envKeys` — on Postgres, `NEON_API_KEY` and `NEON_PROJECT_ID` at least — and
+fails naming any it lacks. (`testing.md` §1, §3)
 
 The check asks nothing of code nobody touches. A developer editing an old database function
 writes its test then, so the untested count CI prints falls as the code is worked on.

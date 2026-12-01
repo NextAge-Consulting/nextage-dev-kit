@@ -94,10 +94,6 @@ elif [ "$engine" = "None" ]; then
     echo "DB_ENGINE is None, so the integration tests are not required."
 elif [ -n "$ci_off" ]; then
     echo "Integration tests are declared off in CI (INTEGRATION_CI_OFF): $ci_off"
-elif [ "$engine" = "PostgreSQL" ] && { [ -z "${NEON_API_KEY:-}" ] || [ -z "${NEON_PROJECT_ID:-}" ]; }; then
-    echo "codebuild-suite.sh: this repository has integration tests, but NEON_API_KEY or NEON_PROJECT_ID is empty in this build, so they would be skipped. Give the CodeBuild project both as environment variables from Secrets Manager or Parameter Store (infrastructure.md, \"The full suite in CodeBuild\"), or declare why CI cannot run them in INTEGRATION_CI_OFF." >&2
-    printf '%s\n' "$files" >&2
-    exit 1
 else
     required=true
 fi
@@ -105,8 +101,11 @@ fi
 # ─── The suite ─────────────────────────────────────────────────────────────
 # NO_COLOR keeps vitest's project labels plain; with colour on it prints each as a badge
 # with no `|` around it, and the integration check below would miss a run that happened.
+# TEST_ENV_REQUIRED makes vitest.config.ts fail, by name, on any key test/project.ts
+# declares in envKeys that this build has no value for — the CodeBuild project's own
+# environment variables (infrastructure.md, "The full suite in CodeBuild").
 log=$(mktemp)
-NO_COLOR=1 npm test 2>&1 | tee "$log"
+NO_COLOR=1 TEST_ENV_REQUIRED="$required" npm test 2>&1 | tee "$log"
 if [ "${PIPESTATUS[0]}" -ne 0 ]; then
     rm -f "$log"
     echo "codebuild-suite.sh: the full suite failed." >&2
@@ -114,7 +113,7 @@ if [ "${PIPESTATUS[0]}" -ne 0 ]; then
 fi
 if [ "$required" = true ] && ! grep -qF '|integration|' "$log"; then
     rm -f "$log"
-    echo "codebuild-suite.sh: this repository has integration tests, but the integration project did not run. On another engine than PostgreSQL, register it in test/project.ts under the name \"integration\" (the engine rule says how), or declare why CI cannot run it in INTEGRATION_CI_OFF (testing.md §3)." >&2
+    echo "codebuild-suite.sh: this repository has integration tests, but the integration project did not run. On PostgreSQL, its harness runs only with its Neon keys listed in test/project.ts envKeys and set on the CodeBuild project (testing.md §1). On another engine, register it in test/project.ts under the name \"integration\" (the engine rule says how), or declare why CI cannot run it in INTEGRATION_CI_OFF (testing.md §3)." >&2
     exit 1
 fi
 rm -f "$log"

@@ -640,7 +640,7 @@ run_integration_gate() {
     if printf '%s\n' "$out" | grep -qE 'No projects matched the filter "integration"|The filter matched no projects: integration'; then
         echo "" >&2
         echo "gitflow: the repository has integration tests, but no integration project runs here, so they cannot." >&2
-        echo "  On PostgreSQL: set NEON_API_KEY and NEON_PROJECT_ID — in .env, or through the wrapper on the project's test scripts (testing.md, \"Credentials kept outside .env\")." >&2
+        echo "  On PostgreSQL: the harness needs its Neon keys listed in test/project.ts envKeys and set — in .env, or through the wrapper on the project's test scripts (testing.md §1, \"Credentials kept outside .env\")." >&2
         echo "  On another engine: register the project's integration project in test/project.ts (the engine rule says how)." >&2
         echo "  Fix before $action." >&2
         return 4

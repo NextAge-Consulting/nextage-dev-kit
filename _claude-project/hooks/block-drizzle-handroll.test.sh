@@ -6,9 +6,10 @@
 # journal entry), whichever tool wrote it — bash-edit-guard.sh replays a shell-created
 # file as an Edit. A .sql the journal lists was generated, and filling in its body is
 # the correct workflow, so it must stay open. A guard that blocks both makes
-# db:generate useless, so both halves are pinned here. The same holds for the journal
-# and snapshot drizzle-kit generate writes: replayed from a pure generator command they
-# pass, and from any other shell text they are judged like a hand edit.
+# db:generate useless, so both halves are pinned here. The journal and snapshots that
+# drizzle-kit generate writes through the shell are judged by the folder they leave,
+# against HEAD's journal: generator output passes however the command was wrapped, and
+# a folder whose chain is broken fails whatever command made it.
 set -uo pipefail
 H="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/block-drizzle-handroll.sh"
 fail=0
@@ -68,8 +69,8 @@ t allow "$tmp/drizzle/migrations/README.md"                Write 'a README besid
 t allow "apps/shared/src/db/schema/user.ts"                Write 'a schema source file'
 t allow "$tmp/drizzle/migrations/meta/_journal.json"       Bash  'non-Edit/Write tool is out of scope'
 
-# A shell change replayed by bash-edit-guard.sh: $1 path, $2 replay flag (true/false),
-# $3 the bash_command that made it (omitted when empty).
+# A shell change replayed by bash-edit-guard.sh, judged against a real HEAD.
+# $1 path, $2 replay flag (true/false), $3 the bash_command that made it (omitted when empty).
 replay_decision(){
   python3 -c '
 import json,sys
@@ -87,29 +88,63 @@ except Exception: print("malformed")
 }
 r(){ d=$(replay_decision "$2" "$3" "$4"); d=${d:-allow}
      if [ "$d" = "$1" ]; then echo "  ✓ $5"; else echo "  ✗ FAIL ($d, want $1) — $5"; fail=1; fi; }
-J="$tmp/drizzle/migrations/meta/_journal.json"; S="$tmp/drizzle/migrations/meta/0032_snapshot.json"
-N="$tmp/drizzle/migrations/0032_thing.sql"
 
-echo "MUST ALLOW — drizzle-kit generate's own output, replayed from the shell:"
-r allow "$J" true 'npm run db:generate'                                   'journal from npm run db:generate'
-r allow "$S" true 'npx drizzle-kit generate --name baseline'              'snapshot from npx drizzle-kit generate'
-r allow "$N" true 'npm run db:generate -- --custom --name=seed'           'new .sql from a --custom generate'
-r allow "$J" true 'cd /repo && DATABASE_URL_MIGRATE=postgresql://x@localhost/x npx drizzle-kit generate' 'one cd prefix and an env assignment'
-r allow "$S" true 'drizzle-kit generate'                                  'bare drizzle-kit generate'
+# HEAD holds one migration; each case starts from it and leaves the folder a shell
+# command would.
+repo="$tmp/repo"; M="$repo/apps/x/src/db/migrations"; mkdir -p "$M/meta"
+git -C "$repo" init -q && git -C "$repo" config user.email t@example.com && git -C "$repo" config user.name t
+O=00000000-0000-0000-0000-000000000000
+E0='{"idx":0,"version":"7","when":1,"tag":"0000_init","breakpoints":true}'
+E1='{"idx":1,"version":"7","when":2,"tag":"0001_next","breakpoints":true}'
+journal(){ printf '{"version":"7","dialect":"postgresql","entries":[%s]}' "$1" > "$M/meta/_journal.json"; }
+snap(){ printf '{"id":"%s","prevId":"%s","version":"7"}' "$2" "$3" > "$M/meta/$1_snapshot.json"; }
+journal "$E0"; snap 0000 id-a "$O"; printf 'CREATE TABLE a ();\n' > "$M/0000_init.sql"
+git -C "$repo" add -A && git -C "$repo" commit -qm init
+fresh(){ git -C "$repo" checkout -q -- . && git -C "$repo" clean -fdq; }
+generated(){ fresh; journal "$E0,$E1"; snap 0001 id-b id-a; : > "$M/0001_next.sql"; }
+J="$M/meta/_journal.json"; S="$M/meta/0001_snapshot.json"; N="$M/0001_next.sql"
 
-echo "MUST DENY — a replay whose command could have written the file some other way:"
-r deny "$J" true 'npx drizzle-kit generate; echo x > meta/_journal.json'  'generate; then a second command'
-r deny "$J" true 'npm run db:generate && echo x > meta/_journal.json'     'generate && a second command'
-r deny "$S" true 'npx drizzle-kit generate | tee out'                     'generate piped'
-r deny "$J" true 'npx drizzle-kit generate $(touch x)'                    'command substitution'
-r deny "$J" true 'npx drizzle-kit generate > meta/_journal.json'          'redirect into the journal'
-r deny "$J" true "sed -i '' s/a/b/ meta/_journal.json"                    'sed on the journal'
-r deny "$J" true 'npx drizzle-kit migrate'                                'drizzle-kit migrate is not generate'
-r deny "$J" true 'echo npm run db:generate'                               'generator named, not run'
-r deny "$N" true ''                                                       'replay with no command'
+echo "MUST ALLOW — drizzle-kit generate's output, replayed from the shell however it was run:"
+generated
+r allow "$J" true 'npm run db:generate'                                         'journal, bare run'
+r allow "$S" true 'npm run db:generate'                                         'snapshot, bare run'
+r allow "$N" true 'npm run db:generate'                                         '.sql, bare run'
+r allow "$J" true 'npm run db:generate -- --custom --name=example 2>&1 | tail -3' 'journal, wrapped run'
+r allow "$S" true 'npm run db:generate -- --custom --name=example 2>&1 | tail -3' 'snapshot, wrapped run'
+r allow "$J" true 'cd apps/x && npx drizzle-kit generate; echo done'            'journal, generate then another command'
+r allow "$J" true ''                                                            'journal, replay with no command'
+fresh; rm -rf "$M/meta" "$M"/*.sql; mkdir -p "$M/meta"; journal "$E0"; snap 0000 id-a "$O"; : > "$M/0000_init.sql"
+git -C "$repo" rm -rq --cached apps && r allow "$J" true 'npx drizzle-kit generate' 'the first migration, HEAD has no journal'
+git -C "$repo" reset -q
+fresh
+r allow "$M/meta/0000_snapshot.json" true 'git stash pop'                       'a snapshot the same as HEAD'
 
-echo "MUST DENY — a generator command on anything but a replay is ignored:"
-r deny "$J" false 'npm run db:generate'                                   'Edit carrying a bash_command, no replay flag'
+echo "MUST DENY — a folder drizzle-kit never leaves, whatever command made it:"
+generated; journal "${E0/0000_init/0000_renamed},$E1"
+r deny "$J" true 'npm run db:generate'                                          'an existing entry edited'
+fresh; journal ""
+r deny "$J" true "jq '.entries=[]' meta/_journal.json | sponge meta/_journal.json" 'an existing entry removed'
+generated; journal "$E1,$E0"
+r deny "$J" true 'npm run db:generate'                                          'entries reordered'
+generated; : > "$M/0002_extra.sql"
+r deny "$M/0002_extra.sql" true 'npm run db:generate 2>&1 | tail -3'            'an orphan .sql'
+generated; snap 0001 id-b id-wrong
+r deny "$S" true 'npm run db:generate'                                          'a snapshot with the wrong prevId'
+r deny "$J" true 'npm run db:generate'                                          'the same, seen from the journal'
+generated; rm "$N"
+r deny "$J" true "sed -i '' s/x/y/ meta/_journal.json"                          'a new entry with no .sql'
+generated; rm "$S"
+r deny "$J" true 'npm run db:generate'                                          'a new entry with no snapshot'
+generated; snap 0005 id-z id-b
+r deny "$M/meta/0005_snapshot.json" true 'cp a b'                               'a snapshot no entry owns'
+fresh; rm "$J"
+r deny "$J" true 'rm meta/_journal.json'                                        'the journal deleted'
+fresh; printf 'not json' > "$J"
+r deny "$J" true 'echo x > meta/_journal.json'                                  'the journal no longer parses'
+fresh
+
+echo "MUST DENY — Claude's own Edit of the journal, whatever command it carries:"
+r deny "$J" false 'npm run db:generate'                                         'Edit carrying a bash_command, no replay flag'
 
 echo "DENY PAYLOAD MUST BE VALID JSON (a malformed deny is silently discarded):"
 tmpout=$(mktemp)

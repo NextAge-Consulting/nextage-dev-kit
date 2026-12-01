@@ -14,6 +14,11 @@ Claude files it as an issue on the org repo and stops that part of the work.
 - The project's PR names it: `Needs <org-repo>#N`.
 - The project's `/deploy` refuses until that change is live: the org PR merged, or a merged org PR that closes the issue.
 
+A setting the code reads — an address, a flag, a token — is not infrastructure. Put it in
+Parameter Store under the project's own path with `aws ssm put-parameter`, or tell Claude
+to, and the project's next `/deploy` loads it. It needs an org issue only when nothing yet
+has permission to read it.
+
 ---
 
 ## In the org repo

@@ -39,6 +39,16 @@ function drizzleConfigFile(): { dir: string; file: string } {
 
 let branchId: string | null = null;
 
+/**
+ * Whether this harness can run here. It creates its branch through the Neon API, so it
+ * needs NEON_API_KEY and NEON_PROJECT_ID; without them (a fork, a fresh clone) only the
+ * unit tests run. vitest.config.ts asks before it registers the integration project, once
+ * the keys test/project.ts declares in envKeys are in the environment.
+ */
+export function canRun(env: NodeJS.ProcessEnv): boolean {
+  return Boolean(env.NEON_API_KEY && env.NEON_PROJECT_ID);
+}
+
 /** The one role or database to connect as: the named one, or the only one the branch has. */
 function pick(kind: string, named: string | undefined, names: string[]): string {
   if (named) {

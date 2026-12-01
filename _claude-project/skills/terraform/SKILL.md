@@ -11,6 +11,8 @@ Paths in this skill — `scripts/`, `references/`, `templates/` — are inside `
 
 ## In a project repo
 
+**A setting the project's code reads — an address, a flag, a token — needs no org issue.** A person puts it in Parameter Store under the project's own path, `/<project>/…`, which its deploy already loads: they run `aws ssm put-parameter`, or direct you to. It goes through the steps below only when something must read the setting that cannot yet, or when its value comes from a resource Terraform creates.
+
 1. **Read `ORG_REPO`.** Missing, or empty and not in `_intentionally_empty`: stop and ask for it. Listed there: the project has no AWS — ask whether that has changed.
 2. **Read the org repo's map** to see what exists and who owns it:
    ```bash
@@ -19,7 +21,7 @@ Paths in this skill — `scripts/`, `references/`, `templates/` — are inside `
 3. **File the need as an issue on the org repo** — `.claude/skills/gitflow/scripts/file-issue.sh --repo <ORG_REPO> --title … --body-file …`, which also puts it on the board — and stop that part of the work. The issue names the project, what its code needs (names, environments, permissions, the values it will read), why, and the project issue or branch it serves. A "done when" names the change to build, never something to watch for after the deploy. A need for something another project owns — its API, its login, its data — is filed the same way, naming both projects.
 4. **`/open-pr` writes `Needs <ORG_REPO>#N` into the project's PR body** when it opens the PR — nothing to hand the human now. Its `/deploy` refuses until that change is live: the org PR merged, or a merged org PR that closes the issue — the org repo merges only after applying.
 
-Never write Terraform, and never change AWS with the CLI, from a project repo. Reading AWS is fine (`cli-utilities.md`).
+Apart from such a setting, never write Terraform, and never change AWS with the CLI, from a project repo. Reading AWS is fine (`cli-utilities.md`).
 
 ## In the org repo
 

@@ -228,8 +228,8 @@ act on each and commit again. If you judge a finding wrong, commit with `SKIP_TE
 
 **`/commit` says no integration project runs here.** The integration tests could not
 reach their database, so vitest left them out. On Postgres, `NEON_API_KEY` and
-`NEON_PROJECT_ID` are missing — from `.env`, or from the loader in front of the
-`test:related` script (`testing.md`, "Credentials kept outside .env").
+`NEON_PROJECT_ID` are missing — from `envKeys` in `test/project.ts`, or from `.env` and
+the loader in front of the `test:related` script (`testing.md`, "Keys the tests read").
 
 **`/commit` stopped on the project gate.** The project has a `.claude/project-gate.sh`,
 which `/commit` and `/ship-main` run after the kit's own checks, passing the commit it

@@ -30,7 +30,7 @@ AWS
 cat > "$tmp/fake/npm" <<'NPM'
 #!/bin/bash
 [ "$1" = test ] || exit 1
-echo ran >> "$FAKE_LOG.npm"
+echo "ran TEST_ENV_REQUIRED=${TEST_ENV_REQUIRED:-unset}" >> "$FAKE_LOG.npm"
 printf '%s\n' "${FAKE_NPM_OUT:- ✓ |unit| a.test.ts}"
 exit "${FAKE_NPM_RC:-0}"
 NPM
@@ -63,12 +63,11 @@ ran(){ [ -f "$FAKE_LOG.npm" ]; }
     && ok "a failing suite fails the build and records nothing" || bad "failing: $(cat "$tmp/out")"
 
 printf 'x\n' > test/a.dev.integration.test.ts; git add -A; git commit -qm dev
-[ "$(suite)" = 0 ] && grep -q "has no integration tests" "$tmp/out" \
-    && ok "development integration tests alone: none must run" || bad "dev only: $(cat "$tmp/out")"
+[ "$(suite)" = 0 ] && grep -q "has no integration tests" "$tmp/out" && grep -qx "ran TEST_ENV_REQUIRED=false" "$FAKE_LOG.npm" \
+    && ok "development integration tests alone: none must run, and no declared key is required" || bad "dev only: $(cat "$tmp/out")"
 printf 'x\n' > test/a.integration.test.ts; git add -A; git commit -qm integration
-[ "$(suite)" = 1 ] && grep -q "NEON_API_KEY or NEON_PROJECT_ID is empty in this build" "$tmp/out" && ! ran \
-    && ok "PostgreSQL integration tests with no Neon keys in the build fail before the suite runs" || bad "no neon: $(cat "$tmp/out")"
-export NEON_API_KEY=k NEON_PROJECT_ID=p
+[ "$(suite)" = 1 ] && grep -qx "ran TEST_ENV_REQUIRED=true" "$FAKE_LOG.npm" \
+    && ok "integration tests that must run: the suite is told every declared key is required" || bad "required: $(cat "$tmp/out")"
 [ "$(suite)" = 1 ] && grep -q "integration project did not run" "$tmp/out" && [ ! -s "$tmp/env" ] \
     && ok "integration tests that did not run fail the build" || bad "not ran: $(cat "$tmp/out")"
 [ "$(FAKE_NPM_OUT=' ✓ |integration| test/a.integration.test.ts' suite)" = 0 ] && grep -q "The integration project ran." "$tmp/out" \
