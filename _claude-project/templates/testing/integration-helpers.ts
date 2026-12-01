@@ -31,7 +31,7 @@ function poolFor(envVar: string): Pool {
   const url = process.env[envVar];
   if (!url) {
     throw new Error(
-      `${envVar} is not set — the integration branch (globalSetup.ts) did not initialize. Set NEON_API_KEY and NEON_PROJECT_ID.`,
+      `${envVar} is not set — the integration branch (globalSetup.ts) did not initialize. Set NEON_API_KEY and NEON_PROJECT_ID, and list both in test/project.ts envKeys.`,
     );
   }
   let pool = pools.get(envVar);

@@ -55,7 +55,13 @@ export type TestProject = {
   lockTimeoutMs?: number;
   /** Further vitest projects, run beside unit and integration: a UI package with its own environment. */
   vitestProjects?: TestProjectInlineConfiguration[];
-  /** .env keys the tests may read beyond the NEON_* keys and TZ, which are always allowed. */
+  /**
+   * Every environment key the tests read — the engine harness's own (on PostgreSQL,
+   * NEON_API_KEY and NEON_PROJECT_ID, and NEON_DATABASE_NAME / NEON_ROLE_NAME when used) and
+   * any a test needs for an outside service. vitest.config.ts gives the tests these and no
+   * others: from the environment, from CI's repository secrets, or from .env. In CI's full
+   * suite and the CodeBuild test project, a declared key with no value fails the run.
+   */
   envKeys?: string[];
   /** SQL Server: the development database's setup doc and migration chains. Required for the integration tier there. */
   integrationDatabase?: IntegrationDatabase;

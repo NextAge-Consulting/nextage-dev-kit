@@ -365,18 +365,6 @@ jobs:
       contents: read
       pull-requests: read
       statuses: write
-    env:
-      # globalSetup.ts reads these to fork ONE ephemeral Neon branch per run
-      # for the integration tests (~$0.01/run). API_KEY + PROJECT_ID gate the
-      # integration project on (vitest.config.ts): both present → integration
-      # tests run; absent → unit-only. DATABASE_NAME + ROLE_NAME are optional
-      # but typically needed when the app's schema lives in a non-default DB.
-      # All four live in repo Secrets — see testing.md §1. Add via:
-      # Settings → Secrets and variables → Actions.
-      NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
-      NEON_PROJECT_ID: ${{ secrets.NEON_PROJECT_ID }}
-      NEON_DATABASE_NAME: ${{ secrets.NEON_DATABASE_NAME }}
-      NEON_ROLE_NAME: ${{ secrets.NEON_ROLE_NAME }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       # A declared `test` script always runs. Without one, the job applies when
@@ -464,10 +452,11 @@ jobs:
           path: ${{ needs.detect.outputs.modules }}
           key: ${{ steps.modules.outputs.cache-primary-key }}
       # The integration gate (testing.md §3). The integration project is
-      # dropped when it cannot reach its database — on PostgreSQL, when the Neon
-      # secrets are absent — and the run still passes, so integration tests that
-      # exist but never ran would read as green. They must run unless the
-      # project declares why CI cannot run them (INTEGRATION_CI_OFF).
+      # dropped when its engine's harness cannot run — on PostgreSQL, without its
+      # Neon keys — and the run still passes, so integration tests that exist but
+      # never ran would read as green. They must run unless the project declares
+      # why CI cannot run them (INTEGRATION_CI_OFF). When they must, the suite
+      # fails on any key test/project.ts declares in envKeys that has no secret.
       - id: integration
         name: must the integration tests run
         if: steps.applies.outputs.run == 'true' && steps.runner.outputs.runner != 'aws'
@@ -487,10 +476,6 @@ jobs:
             echo "::notice::DB_ENGINE is None, so the integration tests are not required."
           elif [ -n "$ci_off" ]; then
             echo "::notice::Integration tests are declared off in CI (INTEGRATION_CI_OFF): $ci_off"
-          elif [ "$engine" = "PostgreSQL" ] && { [ -z "$NEON_API_KEY" ] || [ -z "$NEON_PROJECT_ID" ]; }; then
-            echo "::error::This repository has integration tests, but the NEON_API_KEY or NEON_PROJECT_ID secret is empty, so they would be skipped. Add both under Settings → Secrets and variables → Actions (testing.md §1), or declare why CI cannot run them in INTEGRATION_CI_OFF."
-            printf '%s\n' "$files"
-            exit 1
           else
             required=true
           fi
@@ -540,9 +525,16 @@ jobs:
           echo "No earlier commit of this PR passed the full suite on this code — the suite runs."
       # NO_COLOR keeps vitest's project labels plain: on a runner, where `CI` is
       # set, it otherwise prints each one as a coloured badge with no `|` around it.
+      # The suite gets every repository secret as one value, TEST_SECRETS, because
+      # a workflow cannot name a secret known only at run time; vitest.config.ts
+      # takes only the keys test/project.ts declares in envKeys and removes the
+      # rest before any test runs. TEST_ENV_REQUIRED makes a declared key with no
+      # secret fail the run, by name, whenever the integration tests must run.
       - if: steps.applies.outputs.run == 'true' && steps.runner.outputs.runner != 'aws' && steps.record.outputs.from == ''
         env:
           NO_COLOR: "1"
+          TEST_SECRETS: ${{ toJSON(secrets) }}
+          TEST_ENV_REQUIRED: ${{ steps.integration.outputs.required }}
         run: |
           set -o pipefail
           npm test 2>&1 | tee "$RUNNER_TEMP/vitest.log"
@@ -556,7 +548,7 @@ jobs:
         if: ${{ !cancelled() && steps.integration.outputs.required == 'true' && steps.record.outputs.from == '' }}
         run: |
           if ! grep -qF '|integration|' "$RUNNER_TEMP/vitest.log"; then
-            echo "::error::This repository has integration tests, but the integration project did not run. On another engine than PostgreSQL, register it in test/project.ts under the name \"integration\" (the engine rule says how), or declare why CI cannot run it in INTEGRATION_CI_OFF (testing.md §3)."
+            echo "::error::This repository has integration tests, but the integration project did not run. On PostgreSQL, its harness runs only with its Neon keys listed in test/project.ts envKeys and set as repository secrets (testing.md §1). On another engine, register it in test/project.ts under the name \"integration\" (the engine rule says how), or declare why CI cannot run it in INTEGRATION_CI_OFF (testing.md §3)."
             exit 1
           fi
           echo "The integration project ran."

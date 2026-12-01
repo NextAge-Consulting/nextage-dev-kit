@@ -493,6 +493,8 @@ resource "aws_codebuild_project" "test" {
       value = "/<project>/test/NEON_PROJECT_ID"
     }
     # SQL Server: the DB_* keys sqlserver-drizzle.md names, the same way.
+    # And every further key test/project.ts declares in envKeys, the same way: the suite
+    # fails, naming it, on a declared key this project does not set.
 
     # Only for a database reached through a tunnel (below): the instance it opens to.
     # An instance id, not a credential.

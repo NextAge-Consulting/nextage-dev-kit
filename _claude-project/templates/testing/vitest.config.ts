@@ -26,26 +26,18 @@ const repoRoot = findRepoRoot(here);
 const shared = relative(repoRoot, here) || ".";
 const inShared = (glob: string) => (shared === "." ? glob : `${shared}/${glob}`);
 
-// The Neon credentials decide at load time whether the integration project exists, so
-// they are read here as well as by the tests. CI puts them in process.env; locally they
-// live in the repository's .env. Only the NEON_* keys are promoted, from a sandbox, and
-// CI's own values win. DATABASE_URL is never promoted: globalSetup.ts sets it per run to
-// the branch it creates. The layered settings below (test/settings.ts) read the same sandbox.
+// The repository's .env is read into a sandbox, never into process.env. What the tests may
+// read from it is the project's list, test/project.ts envKeys, promoted below once that file
+// is loaded. The layered settings (test/settings.ts) read the same sandbox.
 const envSandbox: Record<string, string> = {};
 loadDotenv({ path: resolve(repoRoot, ".env"), processEnv: envSandbox, quiet: true });
-for (const key of ["NEON_API_KEY", "NEON_PROJECT_ID", "NEON_DATABASE_NAME", "NEON_ROLE_NAME"]) {
-  if (envSandbox[key] && !process.env[key]) process.env[key] = envSandbox[key];
-}
-// The integration tier is per engine: /sync-dev-kit ships the DB_ENGINE's globalSetup.ts
-// and integration-helpers.ts. On PostgreSQL it needs a live Neon project; without one (a
-// fork, a fresh clone, a PR from outside the team) only the unit tests run, and they stay real signal
-// everywhere. On SQL Server it always runs, so globalSetup.ts's checks say what is missing
-// — except in CI when INTEGRATION_CI_OFF declares CI cannot reach the database.
+// GitHub Actions hands the full suite every repository secret as one JSON value, since a
+// workflow cannot name a secret known only at run time. Only the declared keys are taken
+// from it, and it is removed before any worker spawns, so no test sees the rest.
+const ciSecrets: Record<string, string> = process.env.TEST_SECRETS ? JSON.parse(process.env.TEST_SECRETS) : {};
+delete process.env.TEST_SECRETS;
 const settings = JSON.parse(readFileSync(resolve(repoRoot, ".claude/sync-substitutions.json"), "utf8"));
 const dbEngine = settings.DB_ENGINE;
-const runsIntegration =
-  (dbEngine === "PostgreSQL" && Boolean(process.env.NEON_API_KEY && process.env.NEON_PROJECT_ID)) ||
-  (dbEngine === "SQLServer" && !(process.env.CI && settings.INTEGRATION_CI_OFF));
 
 // A test may import an app's own code, which reaches its own files through the app's
 // `@/` alias (typescript-rules.md, Workspace Imports). The alias belongs to the importing
@@ -79,6 +71,36 @@ const appAliases: Plugin = {
 // graph into the bundled config, where Vite 8 flags every extensionless import in it.
 export default defineConfig(async () => {
   const project = (await runnerImport<{ default: TestProject }>(resolve(here, "test/project.ts"))).module.default;
+
+  // Every key the tests need is declared once, in envKeys. A value already in the
+  // environment wins — a loader in front of vitest, or a CI runner's own — then CI's
+  // secrets, then .env. DATABASE_URL is never promoted: globalSetup.ts sets it per run to
+  // the database it created or checked. Workers inherit what is set here.
+  const envKeys = project.envKeys ?? [];
+  for (const key of envKeys) {
+    const value = process.env[key] || ciSecrets[key] || envSandbox[key];
+    if (value) process.env[key] = value;
+  }
+  // A run whose integration tests must run (CI's full suite, the CodeBuild test project)
+  // fails on a declared key it has no value for, naming it, rather than skipping the tier.
+  const missing = envKeys.filter((key) => !process.env[key]);
+  if (process.env.TEST_ENV_REQUIRED === "true" && missing.length > 0) {
+    throw new Error(
+      `vitest.config.ts: test/project.ts envKeys declares ${missing.join(", ")}, and this run has no value for ${missing.length === 1 ? "it" : "them"}. ` +
+        "In GitHub Actions add each as a repository secret; in the CodeBuild test project, as an environment variable (testing.md §1).",
+    );
+  }
+
+  // The integration tier is the engine's: /sync-dev-kit ships the DB_ENGINE's globalSetup.ts
+  // and integration-helpers.ts, and the harness says whether it can run here (canRun) —
+  // PostgreSQL's needs its Neon keys, SQL Server's always runs and names what is missing. No
+  // harness, or one with no canRun, means unit tests only. In CI, INTEGRATION_CI_OFF declares
+  // that CI cannot reach the database.
+  const harnessFile = resolve(here, "test/globalSetup.ts");
+  const harness = existsSync(harnessFile)
+    ? (await runnerImport<{ canRun?: (env: NodeJS.ProcessEnv) => boolean }>(harnessFile)).module
+    : {};
+  const runsIntegration = Boolean(harness.canRun?.(process.env)) && !(process.env.CI && settings.INTEGRATION_CI_OFF);
   // Loaded the same way, not imported: a value import of a .ts path fails the shared
   // module's typecheck, and an extensionless one is what Vite 8 flags.
   const { positiveInteger, resolveSetting } = (await runnerImport<typeof Settings>(resolve(here, "test/settings.ts"))).module;

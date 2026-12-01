@@ -22,6 +22,14 @@ function findRepoRoot(from: string): string {
   }
 }
 
+/**
+ * Whether this harness can run here: always. A missing DB_* key is not a reason to drop the
+ * tier — setup() refuses, naming it, so the gap is seen rather than skipped.
+ */
+export function canRun(): boolean {
+  return true;
+}
+
 export async function setup(): Promise<void> {
   const repoRoot = findRepoRoot(fileURLToPath(new URL(".", import.meta.url)));
   const env: Record<string, string> = {};

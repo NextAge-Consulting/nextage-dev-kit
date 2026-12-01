@@ -10,6 +10,10 @@ import { defineTestProject } from "./define";
 export default defineTestProject({
   timezone: "America/Chicago",
   schema,
+  // Every environment key the tests read. PostgreSQL's integration branch needs these two;
+  // add NEON_DATABASE_NAME / NEON_ROLE_NAME when the project sets them, and any key a test
+  // needs for an outside service:
+  // envKeys: ["NEON_API_KEY", "NEON_PROJECT_ID"],
   // SQL Server only — the development database the integration tests check first:
   // integrationDatabase: {
   //   setupDoc: "project-documentation/dev-database.md, \"Integration tests\"",
