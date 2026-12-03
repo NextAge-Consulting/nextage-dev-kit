@@ -150,7 +150,7 @@ for n in re.findall(r"[a-z0-9][a-z0-9-]*\.md", recipe_body):
     if n in names and n not in chosen and covers(front(read(n))[0]):
         chosen.append(n)
 def opening(body):
-    lines = [l for l in body.splitlines() if l.strip() and not l.startswith("#") and not l.startswith("<!--")]
+    lines = [s for s in (l.strip() for l in body.splitlines()) if s and not s.startswith("#") and not s.startswith("<!--")]
     text = " ".join(lines[:4])
     end = text.find(". ")
     return text if end == -1 else text[:end + 1]

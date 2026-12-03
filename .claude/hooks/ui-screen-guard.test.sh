@@ -28,7 +28,7 @@ Columns follow `list-columns.md`. Portal-only rows follow `portal-rows.md`.
 EOF
 printf -- '---\nkind: behaviour\nblock-types: [Table]\napps: [apps/admin, apps/portal]\n---\n\n# List columns\n\nCOLUMNS-BODY.\n' > "$R/list-columns.md"
 printf -- '---\nkind: behaviour\nblock-types: [Row]\napps: [apps/portal]\n---\n\n# Portal rows\n\nPORTAL-BODY.\n' > "$R/portal-rows.md"
-printf -- '---\nkind: behaviour\nblock-types: cross-cutting\napps: [apps/admin]\n---\n\n# Saving\n\nEvery form saves on submit. More detail here.\n' > "$R/saving.md"
+printf -- '---\nkind: behaviour\nblock-types: cross-cutting\napps: [apps/admin]\n---\n\n# Saving\n\n  ## Indented heading\n\n  <!-- note -->\nEvery form saves on submit. More detail here.\n' > "$R/saving.md"
 printf -- '---\nkind: behaviour\nblock-types: [Dialog]\n---\n\n# Dialogs\n\nDIALOG-BODY.\n' > "$R/dialogs.md"
 SCREEN="$P/apps/admin/src/routes/things.tsx"
 printf '// ui-recipe: list-layout.md\nexport const x = 1\n' > "$SCREEN"
