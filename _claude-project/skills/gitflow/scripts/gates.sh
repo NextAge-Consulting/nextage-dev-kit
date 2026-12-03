@@ -867,3 +867,18 @@ run_build_gate() {
     echo "gitflow: production build OK — $count $scope(s) built." >&2
     gate_record_pass "$root" "production build" "$fp"
 }
+
+# report_ui_pending
+#
+# The last line of a commit: whether any UI awaits the human, which /deploy refuses on.
+# The design judge's own lines print mid-run, so the outcome is repeated where a reader
+# of the run's tail finds it.
+report_ui_pending() {
+    local check=".claude/skills/ui-patterns/scripts/check-ui-status.mjs" out
+    { [ -f "$check" ] && command -v node >/dev/null 2>&1; } || return 0
+    if out=$(node "$check" 2>&1); then
+        echo "gitflow: UI status — nothing awaiting approval." >&2
+    else
+        echo "gitflow: $(printf '%s\n' "$out" | grep -m1 . | sed 's/^✗ *//; s/:$/./') /deploy refuses until each is settled: node $check lists them." >&2
+    fi
+}
