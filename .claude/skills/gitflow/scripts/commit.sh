@@ -357,3 +357,4 @@ if [ -n "$SKIP_REVIEW_WAIT" ]; then
 fi
 
 echo "gitflow: commit complete on $CURRENT_BRANCH." >&2
+report_ui_pending

@@ -260,3 +260,4 @@ if [ -n "$SHIP_CLOSE_ISSUES" ]; then
 fi
 
 echo "gitflow: ship-main complete — live on $CURRENT_BRANCH. (No PR, no CI — it's an exception commit.)" >&2
+report_ui_pending

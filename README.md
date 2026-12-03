@@ -79,6 +79,7 @@ _claude-project/
 │   ├── git-guard.sh       # Blocks destructive git commands and raw commits
 │   ├── bash-edit-guard.sh # Runs the Edit guards over files a shell command changed
 │   ├── rule-authoring-guard.sh
+│   ├── ui-screen-guard.sh
 │   └── (other guards)
 ├── skills/                # Claude Code skills
 │   ├── gitflow/           # Work sessions, commits, PRs, merges, deploys
@@ -171,6 +172,7 @@ Each project can have custom rules that won't be overwritten by sync:
 | `block-console-log.sh` | Enforces structured logging |
 | `npm-guard.sh` | Blocks bare `npm install` when a lockfile exists |
 | `rule-authoring-guard.sh` | Stops the first change to each rule, skill, command or CLAUDE.md in a session and hands Claude the `rule-authoring` rules |
+| `ui-screen-guard.sh` | Stops a change that gives a file a `ui-recipe` pointer — a new screen, or a pointer added or changed — and hands Claude that recipe and the rules it names, with the rules for every kind of screen listed |
 | `bash-edit-guard.sh` | Runs every Edit guard over the files a shell command changed |
 | `bash-edit-diff-check.sh` | Warns at session start when Claude Code will not report shell-changed files |
 | `test-on-edit.sh` | Runs the relevant tests after an edit |
