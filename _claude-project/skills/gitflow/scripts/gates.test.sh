@@ -360,6 +360,12 @@ has 'no integration test reaches the' '…and says so, not that the tests pass'
 stub npm 0 'echo " ✓ |integration| test/a.integration.test.ts"'
 t 0 "$(gate run_integration_gate "$BASE" committing)" 'passing integration tests pass'
 has 'the tests reaching the' '…and says so'
+stub npm 1 'echo "FAIL |integration| test/a.integration.test.ts"'
+t 0 "$(GITFLOW_SKIP_INTEGRATION="slow network" gate run_integration_gate "$BASE" committing)" 'a skip for this run passes without running the tests'
+has 'tests skipped for this run — slow network' '…quoting the reason'
+stub node 1 'echo "✗ check-integration-coverage: readOrders — queries the database and no integration test calls it"'
+t 4 "$(GITFLOW_SKIP_INTEGRATION="slow network" gate run_integration_gate "$BASE" committing)" '…while a coverage finding still fails'
+stub node 0 'echo "✓ check-integration-coverage: 1 changed exported function(s)"'
 
 echo "integration preflight:"
 new_repo

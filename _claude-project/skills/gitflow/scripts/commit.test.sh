@@ -218,6 +218,7 @@ rcommit --message "fix: ci" --skip-review-wait; rc=$?
 rm -f "$tmp/fx/pr-comments.log"
 rcommit --message "fix: ci" --skip-review-wait "release today; Gemini is down"; rc=$?
 { [ "$rc" -eq 0 ] && git log -1 --format=%B | grep -q '^Review-wait-skipped: release today; Gemini is down$' \
+  && [ -z "$(git log -1 --format=%B | sed -n 2p)" ] \
   && grep -q 'release today; Gemini is down' "$tmp/fx/pr-comments.log"; } \
     && ok "--skip-review-wait commits, recording the reason in the commit and on the PR" || bad "skip (rc=$rc): $(cat "$tmp/out")"
 fx3 "$TRIGGER3" "$REVIEWED3" "$(thread false 2)"

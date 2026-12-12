@@ -58,7 +58,7 @@ committing (exit 2) when one is missing, and posts each once the board has moved
 ### Step 4: Invoke the script
 
 ```bash
-.claude/skills/gitflow/scripts/ship-main.sh --message "<conventional message>" [--skip-typecheck] [--complete "<N,N>" --notes <notes_dir>]
+.claude/skills/gitflow/scripts/ship-main.sh --message "<conventional message>" [--skip-typecheck] [--complete "<N,N>" --notes <notes_dir>] [--skip-integration "<the human's reason>"]
 ```
 
 The script:
@@ -79,7 +79,7 @@ The script:
 - Refused under `ASSURANCE_LEVEL` `strict` (exit 16): the change touches more than docs. Relay the files it named; the change goes through `/commit` and a PR.
 - Typecheck failure — including a root `package.json` with no `check-types` script while the repository has TypeScript sources, or a `pyproject.toml` with neither pyright nor mypy installed: surface the command to run; offer `--skip-typecheck` only if the user explicitly accepts shipping unverified.
 - Biome, knip, design-check, semgrep or rule-review failure: surface the finding. `--skip-typecheck` does not apply — fix it, or ship the change through `/commit` and a PR instead. A rule-review finding the human judges wrong: they may re-run with `SKIP_RULE_REVIEW=1`.
-- Integration-gate failure: surface it. Write the missing test, rewrite a test that imports no app code to call the app's function, or fix the failing test. When the harness refused the database — not set up for tests, unreachable, or missing a migration this change adds — put its message to the developer as it reads; a missing migration is an apply for them to approve (`drizzle.md` §II), then run `/ship-main` again.
+- Integration-gate failure: surface it. Write the missing test, rewrite a test that imports no app code to call the app's function, or fix the failing test. When the harness refused the database — not set up for tests, unreachable, or missing a migration this change adds — put its message to the developer as it reads; a missing migration is an apply for them to approve (`drizzle.md` §II), then run `/ship-main` again. On a network too slow to reach the test database the human may skip the tests for this commit with `--skip-integration "<their reason>"`, only when they say so; the coverage check still runs, the reason lands in the commit, and `/deploy`'s full suite still runs the tests.
 - SQL-review finding: put each one to the developer with the fix, and ask: fix it, or skip it. Skip: re-run with `SKIP_SQL_REVIEW=1`.
 - Test-review finding: act on each by its kind — `missing`: write the test for the case it names; `reimplements`: rewrite the test to call the application's function, or delete it when there is no application code for it to call; `superfluous`: delete the test, never rename it a development test; `misnamed`: rename or move it as the fix says — then re-run. A finding the human judges wrong: they may re-run with `SKIP_TEST_REVIEW=1`.
 - Rebase conflict: surface the conflict; the user resolves then `git push origin main`.

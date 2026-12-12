@@ -3,6 +3,7 @@
 # Usage: commit.sh --message "<full conventional message>" [--model "Claude Opus 4.7"] [--skip-typecheck]
 #                  [--complete "<N[,N…]>" --notes <dir>]
 #                  [--skip-review-wait "<the human's reason>"]
+#                  [--skip-integration "<the human's reason>"]
 #        commit.sh --push-only
 #
 # Modes:
@@ -67,6 +68,17 @@ while [[ $# -gt 0 ]]; do
         --review)          REVIEW=1; shift 1 ;;
         --no-review)       NO_REVIEW=1; shift 1 ;;
         --notes)           NOTES_DIR="$2"; shift 2 ;;
+        --skip-integration)
+            # The human's choice alone — on a network too slow to reach the test database.
+            # The integration gate runs its coverage check and skips the tests; the reason
+            # lands in the commit message. The full suite at the pull request and /deploy
+            # still runs them (gates.sh run_integration_gate).
+            export GITFLOW_SKIP_INTEGRATION="${2:-}"
+            if [ -z "$GITFLOW_SKIP_INTEGRATION" ]; then
+                echo "commit.sh: --skip-integration needs the human's reason for skipping the integration tests" >&2
+                exit 2
+            fi
+            shift 2 ;;
         --skip-review-wait)
             SKIP_REVIEW_WAIT="${2:-}"
             if [ -z "$SKIP_REVIEW_WAIT" ]; then
@@ -199,7 +211,7 @@ if [ -n "$REVIEW_PR" ]; then
     fi
     if [ "$owed_rc" -eq 0 ]; then
         echo "gitflow: committing past the review — $owed. Reason: $SKIP_REVIEW_WAIT" >&2
-        MESSAGE="${MESSAGE}"$'\n'"Review-wait-skipped: ${SKIP_REVIEW_WAIT}"
+        MESSAGE="${MESSAGE}"$'\n\n'"Review-wait-skipped: ${SKIP_REVIEW_WAIT}"
     else
         SKIP_REVIEW_WAIT=""
     fi
@@ -250,6 +262,9 @@ run_terraform_gate "$FOLD_BASE" "committing" || exit $?
 run_terraform_lock_gate "$FOLD_BASE" "committing" || exit $?
 run_project_gate "$FOLD_BASE" "committing" || exit $?
 run_integration_gate "$FOLD_BASE" "committing" || exit $?
+if [ -n "${GITFLOW_SKIP_INTEGRATION:-}" ]; then
+    MESSAGE="${MESSAGE}"$'\n\n'"Integration-tests-skipped: ${GITFLOW_SKIP_INTEGRATION}"
+fi
 
 # The headless reviews, side by side — rule prose against the rule-authoring standard,
 # new parts against the UI inventory, UI changes against the design system, changed

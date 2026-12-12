@@ -221,6 +221,8 @@ The test judge rides the same commit: a headless reviewer reads the changed Type
 | `INTEGRATION_CI_OFF` | The gate in CI: the coverage check and the requirement that the integration tests ran, on GitHub Actions or in the CodeBuild test build — e.g. CI cannot reach the non-production SQL Server |
 | `INTEGRATION_DEPLOY_OFF` | `/deploy`'s test run — e.g. deploys run from a machine with no database access. Under `ASSURANCE_LEVEL` `strict` it excuses nothing: a recorded pass is still required |
 
+**Skipping the tests for one commit** is the developer's own call, not the project's: `/commit` and `/ship-main` take `--skip-integration "<reason>"` for a network too slow to reach the test database. The coverage check still runs, the reason lands in the commit as `Integration-tests-skipped:`, and the full suite at the pull request and at `/deploy` still runs the tests — on a slow network, best under `TEST_RUNNER` `aws`, where those runs happen in AWS.
+
 Empty is on, and any gate still on requires the tests. With all three set, the project does not require integration tests. Listing a key in `_intentionally_empty` confirms it stays on, and `/sync-dev-kit` stops asking. `DB_ENGINE` = `None` stands every gate down without them.
 
 **Python.** The coverage check reads TypeScript only, so a Python project has no ratchet yet; its gates still run its tests — CI's pytest and `/deploy`'s `uv run pytest`.

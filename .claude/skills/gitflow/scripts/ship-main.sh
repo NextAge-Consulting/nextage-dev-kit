@@ -4,6 +4,7 @@
 #
 # Usage: ship-main.sh --message "<conventional message>" [--model "<name>"] [--skip-typecheck]
 #                     [--complete "<N[,N…]>" --notes <dir>]
+#                     [--skip-integration "<the human's reason>"]
 #
 # How it differs from /commit: default /commit on main AUTO-CREATES a feature
 # branch (the safety for accidental-on-main). /ship-main does the opposite ON
@@ -56,6 +57,17 @@ while [[ $# -gt 0 ]]; do
         --message)         MESSAGE="$2"; shift 2 ;;
         --model)           MODEL_NAME="$2"; shift 2 ;;
         --skip-typecheck)  SKIP_TYPECHECK=1; shift 1 ;;
+        --skip-integration)
+            # The human's choice alone — on a network too slow to reach the test database.
+            # The integration gate runs its coverage check and skips the tests; the reason
+            # lands in the commit message. /deploy's full suite still runs them
+            # (gates.sh run_integration_gate).
+            export GITFLOW_SKIP_INTEGRATION="${2:-}"
+            if [ -z "$GITFLOW_SKIP_INTEGRATION" ]; then
+                echo "ship-main.sh: --skip-integration needs the human's reason for skipping the integration tests" >&2
+                exit 2
+            fi
+            shift 2 ;;
         --notes) NOTES_DIR="$2"; shift 2 ;;
         --complete)
             COMPLETE_ISSUES=$(parse_issue_csv "$2")
@@ -162,6 +174,9 @@ run_terraform_gate "$FOLD_BASE" "shipping to main" || exit $?
 run_terraform_lock_gate "$FOLD_BASE" "shipping to main" || exit $?
 run_project_gate "$FOLD_BASE" "shipping to main" || exit $?
 run_integration_gate "$FOLD_BASE" "shipping to main" || exit $?
+if [ -n "${GITFLOW_SKIP_INTEGRATION:-}" ]; then
+    MESSAGE="${MESSAGE}"$'\n\n'"Integration-tests-skipped: ${GITFLOW_SKIP_INTEGRATION}"
+fi
 
 # The headless reviews, side by side — rule prose against the rule-authoring standard,
 # new parts against the UI inventory, UI changes against the design system, changed
