@@ -211,7 +211,7 @@ if [ -n "$REVIEW_PR" ]; then
     fi
     if [ "$owed_rc" -eq 0 ]; then
         echo "gitflow: committing past the review — $owed. Reason: $SKIP_REVIEW_WAIT" >&2
-        MESSAGE="${MESSAGE}"$'\n'"Review-wait-skipped: ${SKIP_REVIEW_WAIT}"
+        MESSAGE="${MESSAGE}"$'\n\n'"Review-wait-skipped: ${SKIP_REVIEW_WAIT}"
     else
         SKIP_REVIEW_WAIT=""
     fi
@@ -263,7 +263,7 @@ run_terraform_lock_gate "$FOLD_BASE" "committing" || exit $?
 run_project_gate "$FOLD_BASE" "committing" || exit $?
 run_integration_gate "$FOLD_BASE" "committing" || exit $?
 if [ -n "${GITFLOW_SKIP_INTEGRATION:-}" ]; then
-    MESSAGE="${MESSAGE}"$'\n'"Integration-tests-skipped: ${GITFLOW_SKIP_INTEGRATION}"
+    MESSAGE="${MESSAGE}"$'\n\n'"Integration-tests-skipped: ${GITFLOW_SKIP_INTEGRATION}"
 fi
 
 # The headless reviews, side by side — rule prose against the rule-authoring standard,

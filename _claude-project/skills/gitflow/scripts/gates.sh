@@ -590,7 +590,7 @@ run_integration_gate() {
     fi
     printf 'gitflow: %s\n' "$out" >&2
     if [ -n "${GITFLOW_SKIP_INTEGRATION:-}" ]; then
-        echo "gitflow: integration: tests skipped for this run — $GITFLOW_SKIP_INTEGRATION. The full suite at the pull request and at /deploy still runs them." >&2
+        printf 'gitflow: integration: tests skipped for this run — %s. The full suite at the pull request and at /deploy still runs them.\n' "$GITFLOW_SKIP_INTEGRATION" >&2
         return 0
     fi
 

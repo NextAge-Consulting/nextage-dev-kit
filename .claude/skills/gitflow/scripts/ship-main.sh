@@ -175,7 +175,7 @@ run_terraform_lock_gate "$FOLD_BASE" "shipping to main" || exit $?
 run_project_gate "$FOLD_BASE" "shipping to main" || exit $?
 run_integration_gate "$FOLD_BASE" "shipping to main" || exit $?
 if [ -n "${GITFLOW_SKIP_INTEGRATION:-}" ]; then
-    MESSAGE="${MESSAGE}"$'\n'"Integration-tests-skipped: ${GITFLOW_SKIP_INTEGRATION}"
+    MESSAGE="${MESSAGE}"$'\n\n'"Integration-tests-skipped: ${GITFLOW_SKIP_INTEGRATION}"
 fi
 
 # The headless reviews, side by side — rule prose against the rule-authoring standard,
