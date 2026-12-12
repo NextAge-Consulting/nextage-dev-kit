@@ -536,7 +536,10 @@ run_integration_preflight() {
 # project's own `test:related` script (`vitest related` with the shared vitest config), so
 # whatever the project wraps around its scripts — a secrets loader, an environment — wraps
 # this run too. It applies to a repository with a root package.json; DB_ENGINE
-# "None" and a declared INTEGRATION_COMMIT_OFF stand it down, saying why. A repository
+# "None" and a declared INTEGRATION_COMMIT_OFF stand it down, saying why. A developer
+# skips the tests for one run with GITFLOW_SKIP_INTEGRATION set to their reason — on a
+# network too slow to reach the test database — and the coverage check still runs; no pass
+# is recorded, and the full suite at the pull request and at /deploy still runs. A repository
 # with integration tests whose integration project does not run here fails: the tests
 # exist, so a pass would be one they never earned. A database the tests cannot use is
 # reported by this run: the harness's globalSetup refuses before any test connects,
@@ -586,6 +589,10 @@ run_integration_gate() {
         return 4
     fi
     printf 'gitflow: %s\n' "$out" >&2
+    if [ -n "${GITFLOW_SKIP_INTEGRATION:-}" ]; then
+        echo "gitflow: integration: tests skipped for this run — $GITFLOW_SKIP_INTEGRATION. The full suite at the pull request and at /deploy still runs them." >&2
+        return 0
+    fi
 
     tests=$(git ls-files --cached --others --exclude-standard -- '*.integration.test.ts' '*.integration.test.tsx' '*.integration.test.mts' 2>/dev/null | { grep -vE '(^|/)node_modules/' || true; })
     if [ -z "$tests" ]; then

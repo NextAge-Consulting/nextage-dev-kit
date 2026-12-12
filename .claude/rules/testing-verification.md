@@ -188,6 +188,12 @@ comments and whitespace, tool-directive comments counting as code — and says s
 `.claude/sync-substitutions.json`, where the value is the reason. A gate still on still
 requires the tests. Never set one on your own judgment; ask.
 
+**Skipping the tests for one commit is the developer's call** — `--skip-integration
+"<reason>"` on `/commit` or `/ship-main`, when their network is too slow to reach the test
+database. The coverage check still runs, the reason lands in the commit, and the full
+suite at the pull request and at `/deploy` still runs the tests. Never pass it on your own
+judgment.
+
 **`TEST_RUNNER` and `ASSURANCE_LEVEL` in `.claude/sync-substitutions.json` are the project
 owner's decision too** — never set either on your own judgment. A developer's own
 `TEST_RUNNER=` line in `.env` overrides the project's for them, on their machine: kit

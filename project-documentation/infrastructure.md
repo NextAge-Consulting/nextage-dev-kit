@@ -512,9 +512,18 @@ resource "aws_codebuild_project" "test" {
   # }
 }
 
+# Needs hashicorp/time in the root's required_providers.
+resource "time_sleep" "codebuild_test_policy" {
+  create_duration = "30s"
+  triggers = {
+    policy = aws_iam_role_policy.codebuild_test.policy   # the role's policy, below
+  }
+}
+
 resource "aws_codebuild_webhook" "test" {
   project_name = aws_codebuild_project.test.name
   build_type   = "BUILD"
+  depends_on   = [time_sleep.codebuild_test_policy]
   filter_group {
     filter {
       type    = "EVENT"
@@ -532,6 +541,13 @@ The source authenticates through the account's registered CodeConnections creden
 (`new-project-setup.md` §7-prereq), the same clone every deploy project uses. In a public
 repository add an `ACTOR_ACCOUNT_ID` filter naming the people whose PRs may build: a
 pull request from a fork otherwise runs with the project's database secrets.
+
+**The webhook waits 30 seconds after the role's policy.** Creating a webhook checks that
+the project's role can use the connection, and refuses with `Access denied to connection`
+when it cannot. Terraform knows no order between the two unless the webhook depends on the
+policy, and a policy created seconds earlier is not yet visible to CodeBuild even then:
+IAM is eventually consistent. The `time_sleep` covers both, and runs again whenever the
+policy changes.
 
 **Its own service role, `<project>-codebuild-test` — not the shared deploy role.** The one
 shared role is settled because every deploy build runs code its authors already reviewed;
