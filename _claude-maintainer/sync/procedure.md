@@ -143,7 +143,7 @@ For each file entry, the `state` field is one of:
 | `project-deleted` | Baseline + kit still have file, but project deleted it | Ask: re-add from kit, or accept deletion? |
 | `template-kept` | A `template` seed the project already has, adapted, or deleted, which the kit has since changed | Silent skip — do not list. A seed is the project's from the moment it lands |
 | `merge-unmarked` | `merge` file whose project copy has no region markers | Never apply — it would discard the project's content. Move the project's content into the kit's regions by hand (Step 2.3), then re-scan |
-| `merge-invalid` | `merge` file whose project markers are malformed, or that has a region the kit lacks | Show `detail`. Fix the markers or move the orphan region's content into a kit region, then re-scan. Apply refuses until then |
+| `merge-invalid` | `merge` file whose project markers are malformed, or that has a region the kit lacks | Show `detail`. Malformed markers: fix them and re-scan. A region the kit lacks: apply with `--carry-region` (Step 2.3). Apply refuses until then |
 
 ### Step 2.04: Take the kit, whether or not this repo uses it
 
@@ -207,7 +207,16 @@ A `merge` file marks each project region in its own comment syntax: `<!-- projec
 
 **`merge-unmarked`** — the project's copy predates the regions. Show the user the kit file and the project file side by side, move each piece of project content into the kit region that matches it, take the kit's text everywhere else, and re-scan. Content that fits no region is either kit-shared (raise a kit issue) or a patch (register it) — never invent a region the kit does not have.
 
-**`merge-invalid`** — read `detail`: an unclosed or nested region, a duplicate name, or a region the kit does not have. Fix it by hand and re-scan.
+**`merge-invalid`** — read `detail`.
+
+- **An unclosed or nested region, or a duplicate name** — the project broke its own markers. Fix them by hand and re-scan.
+- **A region the kit does not have** — never edit its markers by hand. Show the user the region's content and the kit's regions, recommend the one whose content it matches, and once they agree apply with the carry:
+
+  ```bash
+  .claude/scripts/sync-dev-kit.sh --apply-file <kit_path> --carry-region <project-region>=<kit-region>
+  ```
+
+  Repeat `--carry-region` for each such region. The carried lines land after anything the project already holds there; sort them within the region by hand afterwards. When a migration in `migrations_pending` names where the region goes, leave the file for that migration.
 
 ### Step 3: The mechanical pass, then each file that needs a person
 

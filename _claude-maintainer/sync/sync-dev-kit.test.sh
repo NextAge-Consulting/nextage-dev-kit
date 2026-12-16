@@ -219,7 +219,39 @@ cp "$tmp/inv.bak" "$PROJ/$INV"
 printf '<!-- project:begin mine -->\nonly here\n<!-- project:end mine -->\n' >> "$PROJ/$INV"
 [ "$(state "$INV")" = "merge-invalid" ] && ok "a region the kit lacks is merge-invalid" || bad "orphan: $(state "$INV")"
 field "$INV" .detail | grep -q 'would be lost' && ok "orphan region detail says content would be lost" || bad "orphan detail"
+
+# --carry-region: the way out of an orphan region, by the project's own sync.
+run --apply-file _claude-project/templates/ui-inventory.md --carry-region mine=nowhere >/dev/null 2>&1; rc=$?
+[ "$rc" -eq 4 ] && grep -q 'only here' "$PROJ/$INV" && ok "a carry into a region the kit lacks refuses, file untouched" || bad "carry into missing region (rc=$rc)"
+run --apply-file _claude-project/templates/ui-inventory.md --carry-region absent=prohibitions >/dev/null 2>&1; rc=$?
+[ "$rc" -eq 4 ] && ok "a carry from a region the project lacks refuses" || bad "carry from missing region (rc=$rc)"
+run --apply-file _claude-project/templates/ui-inventory.md --carry-region 'mine;x' >/dev/null 2>&1; rc=$?
+[ "$rc" -eq 2 ] && ok "a malformed carry is refused" || bad "malformed carry (rc=$rc)"
+run --scan --carry-region mine=prohibitions >/dev/null 2>&1; rc=$?
+[ "$rc" -eq 2 ] && ok "a carry outside --apply-file is refused" || bad "carry with scan (rc=$rc)"
+# The project has no hooks region, so the kit's seed would fill it: the carry replaces the seed.
+python3 - "$PROJ/$INV" <<'EOF2'
+import re, sys; p = sys.argv[1]; s = open(p).read()
+open(p, "w").write(re.sub(r"\n<!-- project:begin hooks -->\n.*?<!-- project:end hooks -->\n", "\n", s, flags=re.S))
+EOF2
+run --apply-file _claude-project/templates/ui-inventory.md --carry-region mine=hooks >/dev/null 2>&1; rc=$?
+python3 - "$PROJ/$INV" <<'EOF2' && [ "$rc" -eq 0 ] && ok "carry writes the orphan body into the kit region, seed replaced, marker gone" || bad "carry into seeded region (rc=$rc)"
+import sys; s = open(sys.argv[1]).read()
+body = s.split("<!-- project:begin hooks -->\n", 1)[1].split("<!-- project:end hooks -->", 1)[0]
+assert body == "only here\n", repr(body)
+assert "project:begin mine" not in s and "`Button`" in s
+EOF2
+[ "$(state "$INV")" = "clean" ] && ok "clean after a carry" || bad "after carry: $(state "$INV")"
+# Into a region the project already filled: its own body first, the carried one after.
+printf '<!-- project:begin mine -->\ncarried after\n<!-- project:end mine -->\n' >> "$PROJ/$INV"
+run --apply-file _claude-project/templates/ui-inventory.md --carry-region mine=components >/dev/null 2>&1; rc=$?
+python3 - "$PROJ/$INV" <<'EOF2' && [ "$rc" -eq 0 ] && ok "carry appends after the project's own body" || bad "carry into filled region (rc=$rc)"
+import sys; s = open(sys.argv[1]).read()
+body = s.split("<!-- project:begin components -->\n", 1)[1].split("<!-- project:end components -->", 1)[0]
+assert body == "- `Button` — every button\ncarried after\n", repr(body)
+EOF2
 cp "$tmp/inv.bak" "$PROJ/$INV"
+run --apply-file _claude-project/templates/ui-inventory.md >/dev/null 2>&1
 
 # ─── YAML regions ─────────────────────────────────────────────────────────
 python3 - "$PROJ/$CI" <<'EOF'
