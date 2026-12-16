@@ -250,6 +250,18 @@ import sys; s = open(sys.argv[1]).read()
 body = s.split("<!-- project:begin components -->\n", 1)[1].split("<!-- project:end components -->", 1)[0]
 assert body == "- `Button` — every button\ncarried after\n", repr(body)
 EOF2
+# An empty region carried into one the project lacks leaves it empty, not seeded.
+python3 - "$PROJ/$INV" <<'EOF2'
+import re, sys; p = sys.argv[1]; s = open(p).read()
+s = re.sub(r"\n<!-- project:begin hooks -->\n.*?<!-- project:end hooks -->\n", "\n", s, flags=re.S)
+open(p, "w").write(s + "<!-- project:begin mine -->\n<!-- project:end mine -->\n")
+EOF2
+run --apply-file _claude-project/templates/ui-inventory.md --carry-region mine=hooks >/dev/null 2>&1; rc=$?
+python3 - "$PROJ/$INV" <<'EOF2' && [ "$rc" -eq 0 ] && ok "an empty carried region replaces the seed with nothing" || bad "empty carry (rc=$rc)"
+import sys; s = open(sys.argv[1]).read()
+body = s.split("<!-- project:begin hooks -->\n", 1)[1].split("<!-- project:end hooks -->", 1)[0]
+assert body == "", repr(body)
+EOF2
 cp "$tmp/inv.bak" "$PROJ/$INV"
 run --apply-file _claude-project/templates/ui-inventory.md >/dev/null 2>&1
 

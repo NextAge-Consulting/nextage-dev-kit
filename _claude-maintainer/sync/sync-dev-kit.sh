@@ -693,7 +693,7 @@ region_awk() {
             ncarry = split(carries, pairs, " ")
             for (i = 1; i <= ncarry; i++) {
                 split(pairs[i], pr, "=")
-                cfrom[i] = pr[1]; cto[i] = pr[2]; iscarried[pr[1]] = 1
+                cfrom[i] = pr[1]; cto[i] = pr[2]; iscarried[pr[1]] = 1; istarget[pr[2]] = 1
             }
             if (op == "compose") readproj(projfile)
         }
@@ -709,7 +709,7 @@ region_awk() {
                     take = carried(b)
                     if (b in pbody) printf "%s", pbody[b]
                     printf "%s", take
-                    if (take != "") filled[b] = 1
+                    if (b in istarget) filled[b] = 1
                 }
                 next
             }
