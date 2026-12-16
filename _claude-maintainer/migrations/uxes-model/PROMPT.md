@@ -49,6 +49,15 @@ node "$MIG/codemod.mjs" .
 
 It renames `unresolved` to `deferred` and drops the reasons, removes the inventory's Fit check column, and adds `// ui-block: <Type>` or `// ui-atom` to every component whose type the inventory already names. Comments and table cells only.
 
+When `.claude/rules/project/ui-inventory.md` still has the `pattern-references` region, carry it into Recipes, after the codemod:
+
+```bash
+grep -q 'project:begin pattern-references' .claude/rules/project/ui-inventory.md \
+  && .claude/scripts/sync-dev-kit.sh --apply-file _claude-project/templates/ui-inventory.md --carry-region pattern-references=recipes
+```
+
+Its rows sit in the Recipes table under their old columns until step 5 gives each reference its kind and moves its line to the Recipes or Behaviour rules table, in that table's columns.
+
 ## 3. Sort every component the codemod left
 
 Sort each component the dry run listed as untyped — typed `<none>` today, or typed with a word not on the list — by `block-types.md`, "Sort before you build", exactly as a new piece is sorted: split the frame from the content, then sort the frame. `$KIT/project-documentation/uxes-layers.svg` draws the layers. What each outcome does to the files:

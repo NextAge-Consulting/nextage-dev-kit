@@ -10,6 +10,11 @@
 #   --apply-substitutions   Bootstrap .claude/sync-substitutions.json from the kit template,
 #                           or merge the kit's new keys and comment blocks into it.
 #   --apply-file <kit-rel>  Apply one kit file to project + update lockfile entry.
+#     [--carry-region <from>=<into>]  On a `merge` file, write the body of the
+#                           project's region <from>, which the kit file does not
+#                           have, into the kit's region <into> — after any body the
+#                           project already holds there. Repeatable. The way out of
+#                           `merge-invalid` when the kit renamed or dropped a region.
 #   --decline-file <kit-rel> Record that this project does NOT want the file. It stops
 #                           being offered until the KIT changes it again.
 #   --ack-file <kit-rel>    Record the kit's current content as the baseline WITHOUT
@@ -33,6 +38,7 @@ set -e
 
 MODE=""
 APPLY_FILE=""
+CARRY_REGIONS=""
 READ_ONLY=false
 SUBS_BOOTSTRAP=false
 SUBS_NEW_KEYS=""
@@ -42,6 +48,11 @@ while [[ $# -gt 0 ]]; do
         --scan)             MODE="scan"; READ_ONLY=true; shift 1 ;;
         --apply-substitutions) MODE="apply-substitutions"; shift 1 ;;
         --apply-file)       MODE="apply"; APPLY_FILE="$2"; shift 2 ;;
+        --carry-region)
+            if ! [[ "${2:-}" =~ ^[A-Za-z0-9_-]+=[A-Za-z0-9_-]+$ ]]; then
+                echo "sync-dev-kit.sh: --carry-region takes <project-region>=<kit-region>" >&2; exit 2
+            fi
+            CARRY_REGIONS="${CARRY_REGIONS:+$CARRY_REGIONS }$2"; shift 2 ;;
         --ack-file)         MODE="ack"; APPLY_FILE="$2"; shift 2 ;;
         --decline-file)     MODE="decline"; APPLY_FILE="$2"; shift 2 ;;
         --remove-patch)     MODE="remove-patch"; APPLY_FILE="$2"; shift 2 ;;
@@ -52,8 +63,13 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+if [ -n "$CARRY_REGIONS" ] && [ "$MODE" != "apply" ]; then
+    echo "sync-dev-kit.sh: --carry-region goes with --apply-file" >&2
+    exit 2
+fi
+
 if [ -z "$MODE" ]; then
-    echo "sync-dev-kit.sh: mode required (--scan | --apply-substitutions | --apply-file <path> | --ack-file <path> | --decline-file <path> | --remove-patch <dest> | --apply-gitignore | --migration-done <name> | --finalize)" >&2
+    echo "sync-dev-kit.sh: mode required (--scan | --apply-substitutions | --apply-file <path> [--carry-region <from>=<into>] | --ack-file <path> | --decline-file <path> | --remove-patch <dest> | --apply-gitignore | --migration-done <name> | --finalize)" >&2
     exit 2
 fi
 
@@ -617,15 +633,21 @@ region_syntax() {
     esac
 }
 
-# region_awk <op> <syntax> <file> [<project-file>]
+# region_awk <op> <syntax> <file> [<project-file> [<carries>]]
 #   names    — region names in file order, one per line
 #   blank    — the file with every region body removed, markers kept
-#   compose  — <file> (the kit) with each region body taken from <project-file>
+#   compose  — <file> (the kit) with each region body taken from <project-file>;
+#              <carries>, space-separated `from=into` pairs, writes the body of
+#              the project's region `from` into the kit's region `into`, after
+#              the project's own body there (in place of the kit's seed when the
+#              project has none)
 # Exit 3 with a reason on stderr when a file's markers are malformed; compose
-# also exits 3 when the project has a region the kit does not.
+# also exits 3 when the project has a region the kit does not and no carry
+# takes it, and when a carry names a region that is not there to take or to
+# receive it.
 region_awk() {
-    local op="$1" syn="$2" file="$3" proj="${4:-}"
-    awk -v op="$op" -v syn="$syn" -v projfile="$proj" '
+    local op="$1" syn="$2" file="$3" proj="${4:-}" carries="${5:-}"
+    awk -v op="$op" -v syn="$syn" -v projfile="$proj" -v carries="$carries" '
         function marker(line, kind,    m, re) {
             if (syn == "md") re = "^[ \t]*<!-- project:" kind " [A-Za-z0-9_-]+ -->[ \t\r]*$"
             else             re = "^[ \t]*# project:" kind " [A-Za-z0-9_-]+[ \t\r]*$"
@@ -660,8 +682,19 @@ region_awk() {
             close(f)
             if (cur != "") fail(f, "region \"" cur "\" is never closed")
         }
+        # The carried bodies a kit region receives, in the order given.
+        function carried(name,    i, out) {
+            out = ""
+            for (i = 1; i <= ncarry; i++) if (cto[i] == name && (cfrom[i] in pbody)) out = out pbody[cfrom[i]]
+            return out
+        }
         BEGIN {
             cur = ""
+            ncarry = split(carries, pairs, " ")
+            for (i = 1; i <= ncarry; i++) {
+                split(pairs[i], pr, "=")
+                cfrom[i] = pr[1]; cto[i] = pr[2]; iscarried[pr[1]] = 1; istarget[pr[2]] = 1
+            }
             if (op == "compose") readproj(projfile)
         }
         {
@@ -672,7 +705,12 @@ region_awk() {
                 seen[b] = 1; cur = b
                 if (op == "names") { print b; next }
                 print
-                if (op == "compose" && (b in pbody)) printf "%s", pbody[b]
+                if (op == "compose") {
+                    take = carried(b)
+                    if (b in pbody) printf "%s", pbody[b]
+                    printf "%s", take
+                    if (b in istarget) filled[b] = 1
+                }
                 next
             }
             if (e != "") {
@@ -684,14 +722,19 @@ region_awk() {
             if (op == "names") next
             if (cur == "") { print; next }
             if (op == "blank") next
-            if (op == "compose" && (cur in pbody)) next
+            if (op == "compose" && ((cur in pbody) || (cur in filled))) next
             print
         }
         END {
             if (bad) exit 3
             if (cur != "") fail(FILENAME, "region \"" cur "\" is never closed")
             if (op == "compose") {
-                for (n in pseen) if (!(n in seen)) fail(projfile, "the project has region \"" n "\", which the kit file does not — its content would be lost")
+                for (i = 1; i <= ncarry; i++) {
+                    if (!(cfrom[i] in pseen)) fail(projfile, "the project has no region \"" cfrom[i] "\" to carry")
+                    if (cfrom[i] in seen) fail(projfile, "region \"" cfrom[i] "\" is one the kit file has — it needs no carrying")
+                    if (!(cto[i] in seen)) fail(projfile, "the kit file has no region \"" cto[i] "\" to carry into")
+                }
+                for (n in pseen) if (!(n in seen) && !(n in iscarried)) fail(projfile, "the project has region \"" n "\", which the kit file does not — its content would be lost")
             }
         }
     ' "$file"
@@ -805,15 +848,16 @@ file_skeleton() {
     sha256_stdin < "$src"
 }
 
-# compose_kit <kit-rel> <substituted-kit-file> <project-file> — what applying
-# writes: the kit file with the project's region bodies (merge) and its newer
-# action pins (workflow) carried in. No project file, the kit file as it is.
-# Exit 3 on malformed region markers (reason on stderr).
+# compose_kit <kit-rel> <substituted-kit-file> <project-file> [<carries>] — what
+# applying writes: the kit file with the project's region bodies (merge) and its
+# newer action pins (workflow) carried in, and each `from=into` carry moved into
+# its kit region. No project file, the kit file as it is.
+# Exit 3 on malformed region markers or a carry that cannot apply (reason on stderr).
 compose_kit() {
-    local kit_rel="$1" kit="$2" proj="$3" out
+    local kit_rel="$1" kit="$2" proj="$3" carries="${4:-}" out
     out=$(mktemp)
     if [ "$(mode_for_kit_path "$kit_rel")" = "merge" ] && [ -f "$proj" ]; then
-        if ! region_awk compose "$(region_syntax "$kit_rel")" "$kit" "$proj" > "$out"; then
+        if ! region_awk compose "$(region_syntax "$kit_rel")" "$kit" "$proj" "$carries" > "$out"; then
             rm -f "$out"; return 3
         fi
     else
@@ -1834,6 +1878,10 @@ if [ "$MODE" = "apply" ]; then
     fi
 
     proj_full="${PROJECT_PATH}/${dest_rel}"
+    if [ -n "$CARRY_REGIONS" ] && { [ "$(mode_for_kit_path "$APPLY_FILE")" != "merge" ] || [ ! -f "$proj_full" ]; }; then
+        echo "sync-dev-kit.sh: --carry-region applies only to a merge file the project already has" >&2
+        exit 2
+    fi
     mkdir -p "$(dirname "$proj_full")"
     # Write SUBSTITUTED content, not raw kit bytes. If no substitutions are
     # defined, apply_substitutions is a pass-through so behavior matches
@@ -1865,9 +1913,9 @@ if [ "$MODE" = "apply" ]; then
             echo "sync-dev-kit.sh: $dest_rel has no project regions yet (merge-unmarked). Move its project content into the kit's regions by hand first — applying now would discard it." >&2
             exit 4
         fi
-        if ! compose_kit "$APPLY_FILE" "$tmp_kit" "$proj_full" > "$tmp_final"; then
+        if ! compose_kit "$APPLY_FILE" "$tmp_kit" "$proj_full" "$CARRY_REGIONS" > "$tmp_final"; then
             rm -f "$tmp_kit" "$tmp_final"
-            echo "sync-dev-kit.sh: could not merge $dest_rel — fix the region markers named above, then apply again" >&2
+            echo "sync-dev-kit.sh: could not merge $dest_rel — fix the region markers named above, or carry a region the kit lacks into one it has (--carry-region <from>=<into>), then apply again" >&2
             exit 4
         fi
         cat "$tmp_final" > "$proj_full"
