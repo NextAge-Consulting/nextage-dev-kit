@@ -50,7 +50,7 @@ jobs:
         # here, so the workflow and the manifest cannot drift apart silently.
         # An unpinned install on a runner executes whatever the registry serves
         # under that name, and --no-save leaves no record of what ran.
-        run: npm install --no-save @commitlint/cli@21.2.3 @commitlint/config-conventional@21.2.3
+        run: npm install --no-save @commitlint/cli@21.3.0 @commitlint/config-conventional@21.3.0
       - name: Check PR title
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}

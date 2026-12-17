@@ -53,7 +53,7 @@ Per-app test infrastructure the kit owns. `/sync-dev-kit` keeps every file ident
 
 ```bash
 # 1. Deps, at the versions stack-manifest.json pins or newer — check-stack fails anything older.
-npm install -D --save-exact vitest@5.0.5 vite@8.3.4 @neondatabase/api-client@2.7.3 pg@8.23.1
+npm install -D --save-exact vitest@5.1.2 vite@8.4.4 @neondatabase/api-client@2.7.3 pg@8.23.1
 
 # 2. Point the substitution at the workspace holding the shared module.
 #    "apps/shared" in a monorepo, "src" or "." flat, "" if the project has none.

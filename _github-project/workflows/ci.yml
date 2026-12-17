@@ -340,7 +340,7 @@ jobs:
       # packages, so it needs the install.
       - name: knip
         if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.knip-gate.outputs.run == 'true' }}
-        run: npx --yes knip@6.41.0 --no-progress --no-config-hints --reporter symbols --reporter github-actions
+        run: npx --yes knip@6.56.2 --no-progress --no-config-hints --reporter symbols --reporter github-actions
 
   # The full suite runs once per code fingerprint (code-fingerprint.mjs in the gitflow
   # skill): one hash of the tree, comments and whitespace left out of TypeScript and
