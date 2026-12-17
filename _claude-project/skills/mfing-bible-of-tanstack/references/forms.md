@@ -108,3 +108,16 @@ While a save is in flight the button shows a spinner and stays in the
 accessibility tree. A `disabled` button is removed from that tree entirely, so a
 screen-reader user loses the control mid-action. Reserve the icon slot so the
 button does not change width when the spinner appears.
+
+**Every submit goes through one app helper that lets only the first through.**
+The app defines the helper once, beside `createFormHook`, and no screen calls
+`form.handleSubmit()` directly:
+
+```ts
+type Submittable = { state: { isSubmitting: boolean }; handleSubmit: () => Promise<unknown> }
+
+export function submitOnce(form: Submittable): void {
+  if (form.state.isSubmitting) return
+  void form.handleSubmit()
+}
+```

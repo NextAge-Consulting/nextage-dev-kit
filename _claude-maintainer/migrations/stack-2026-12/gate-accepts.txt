@@ -1,0 +1,26 @@
+# Findings the kit gate's replay accepts while this migration ships: the manifest raises
+# these pins, the Versions section sets every older declared one to its blessed version,
+# and the sync lands the workflows that install the CI-run tools at theirs.
+: @tanstack/react-router is "
+@tanstack/react-router resolves to
+: @tanstack/react-start is "
+@tanstack/react-start resolves to
+: @tanstack/react-query is "
+@tanstack/react-query resolves to
+: @tanstack/react-form is "
+@tanstack/react-form resolves to
+: @tanstack/react-form-start is "
+@tanstack/react-form-start resolves to
+: vite is "
+vite resolves to
+: vitest is "
+vitest resolves to
+: better-auth is "
+better-auth resolves to
+: @biomejs/biome is "
+@biomejs/biome resolves to
+: @google/design.md is "
+@google/design.md resolves to
+installs knip without the blessed version
+installs @commitlint/cli without the blessed version
+installs @commitlint/config-conventional without the blessed version

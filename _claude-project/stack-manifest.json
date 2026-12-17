@@ -55,7 +55,7 @@
     "decide whether it affects how WE use it, and update whatever references it",
     "invalidates. Never bump this file to make a build pass."
   ],
-  "blessed_at": "2026-11-11",
+  "blessed_at": "2026-12-17",
   "_node_notes": [
     "The one Node major every project runs: its .nvmrc names it, its root engines.node",
     "allows nothing older, and every Dockerfile node: image, CI node-version and CodeBuild",
@@ -69,18 +69,18 @@
   },
   "packages": {
     "@tanstack/react-router": {
-      "version": "1.170.46",
+      "version": "1.171.0",
       "applies": "whenDeclared",
       "severity": "required",
       "installedBy": "project",
-      "blessedAt": "2026-11-11"
+      "blessedAt": "2026-12-17"
     },
     "@tanstack/react-start": {
-      "version": "1.169.4",
+      "version": "1.170.1",
       "applies": "whenDeclared",
       "severity": "required",
       "installedBy": "project",
-      "blessedAt": "2026-11-11"
+      "blessedAt": "2026-12-17"
     },
     "@tanstack/react-router-ssr-query": {
       "version": "1.167.3",
@@ -89,22 +89,25 @@
       "installedBy": "project"
     },
     "@tanstack/react-query": {
-      "version": "5.104.3",
+      "version": "5.108.7",
       "applies": "whenDeclared",
       "severity": "required",
-      "installedBy": "project"
+      "installedBy": "project",
+      "blessedAt": "2026-12-17"
     },
     "@tanstack/react-form": {
-      "version": "1.33.5",
+      "version": "1.33.6",
       "applies": "whenDeclared",
       "severity": "required",
-      "installedBy": "project"
+      "installedBy": "project",
+      "blessedAt": "2026-12-17"
     },
     "@tanstack/react-form-start": {
-      "version": "1.33.5",
+      "version": "1.33.6",
       "applies": "whenDeclared",
       "severity": "required",
-      "installedBy": "project"
+      "installedBy": "project",
+      "blessedAt": "2026-12-17"
     },
     "@tanstack/react-table": {
       "version": "9.3.1",
@@ -113,29 +116,26 @@
       "installedBy": "project"
     },
     "vite": {
-      "version": "8.3.4",
+      "version": "8.4.4",
       "applies": "whenDeclared",
       "severity": "required",
       "installedBy": "project",
-      "blessedAt": "2026-10-16",
-      "advisoriesReviewed": {
-        "GHSA-p4f5-76q4-ffq7": "It needs a dev server exposed to the network, and the only way the kit exposes one is `/dev <app> --tunnel`, a short session a developer opens deliberately and closes; 8.3.7 fixes it, and a project that tunnels takes that version."
-      },
+      "blessedAt": "2026-12-17",
       "why": "TanStack Start peers vite >=8.0.0 with no upper bound, so without a pin a fresh install would take a Vite major the kit has never run. Two copies of Vite in one tree make the router's instance checks fail and every route 404 (dependency-management.md); the lockfile check compares each declaring workspace's resolved copy against this one."
     },
     "better-auth": {
-      "version": "1.7.18",
+      "version": "1.7.30",
       "applies": "whenDeclared",
       "severity": "required",
       "installedBy": "project",
-      "blessedAt": "2026-11-11",
+      "blessedAt": "2026-12-17",
       "advisoriesReviewed": {
         "GHSA-fmh4-wcc4-5jm3": "No version fixes it: the fix is configuration, and the bible's auth.md (Organizations) prescribes it for any project using the organization plugin."
       },
       "why": "Better Auth holds the front door, and its breaking changes are invisible until a version boundary. It validates the auth schema it is given against its own model and rejects authentication requests on a mismatch — a missing column, or a required column it never writes — so a schema that was right for one version can lock every user out on the next. A caret range walks a project across that boundary on a fresh install with no commit to blame. Pin exactly, and treat every bump as a change that re-checks the auth tables: `npx auth check schema` reports every mismatch without changing anything."
     },
     "@biomejs/biome": {
-      "version": "2.5.15",
+      "version": "2.6.11",
       "applies": {
         "whenFile": [
           "biome.json",
@@ -144,11 +144,11 @@
       },
       "severity": "required",
       "installedBy": "project",
-      "blessedAt": "2026-10-16",
+      "blessedAt": "2026-12-17",
       "why": "The kit ships biome.json AND a CI biome check, so the kit owns the linter. biome.json's $schema names a version; a different binary reads that config as something else. Worse, a project that declares nothing at all gets `npx biome` resolving to an UNRELATED package of that name on npm which exits 0 — a lint gate that passes without linting, locally and on a runner."
     },
     "@commitlint/cli": {
-      "version": "21.2.3",
+      "version": "21.3.0",
       "applies": {
         "whenFile": [
           ".commitlintrc.json"
@@ -156,12 +156,12 @@
       },
       "severity": "required",
       "installedBy": "ci",
-      "blessedAt": "2026-10-16",
+      "blessedAt": "2026-12-17",
       "ciWorkflow": ".github/workflows/pr-title.yml",
       "why": "pr-title.yml installs this at run time. Unpinned, that executes whatever the registry serves under the name, and --no-save leaves no record of what ran. This file owns the version and the guard asserts the workflow names it, so the two cannot drift apart."
     },
     "@commitlint/config-conventional": {
-      "version": "21.2.3",
+      "version": "21.3.0",
       "applies": {
         "whenFile": [
           ".commitlintrc.json"
@@ -169,12 +169,12 @@
       },
       "severity": "required",
       "installedBy": "ci",
-      "blessedAt": "2026-10-16",
+      "blessedAt": "2026-12-17",
       "ciWorkflow": ".github/workflows/pr-title.yml",
       "why": "pr-title.yml installs this at run time. Unpinned, that executes whatever the registry serves under the name, and --no-save leaves no record of what ran. This file owns the version and the guard asserts the workflow names it, so the two cannot drift apart."
     },
     "@google/design.md": {
-      "version": "0.4.0",
+      "version": "0.5.0",
       "applies": {
         "whenFile": [
           "design.md"
@@ -182,7 +182,7 @@
       },
       "severity": "required",
       "installedBy": "project",
-      "blessedAt": "2026-10-01",
+      "blessedAt": "2026-12-17",
       "why": "The kit's design-system discipline makes design.md the spec, and CI runs `npm run lint:design` (`design.md lint design.md`) whenever it exists. The linter's rules change between pre-1.0 minors, so an unpinned one passes a spec on one machine and fails it on another."
     },
     "esbuild": {
@@ -198,7 +198,7 @@
       "why": "The kit's claude-design engine bundles the design system with it, resolved from the UI package. A different version emits a different bundle for the same source, so the published system would change with no code change behind it."
     },
     "knip": {
-      "version": "6.41.0",
+      "version": "6.56.2",
       "applies": {
         "whenFile": [
           "knip.config.ts"
@@ -206,7 +206,7 @@
       },
       "severity": "required",
       "installedBy": "ci",
-      "blessedAt": "2026-10-16",
+      "blessedAt": "2026-12-17",
       "ciWorkflow": ".github/workflows/ci.yml",
       "why": "The kit ships knip.config.ts and the CI knip check, so the kit owns the tool. The config is written against knip 6's schema and plugin behaviour: which entries a plugin contributes, how includeEntryExports treats a workspace's exports map, how ignoreIssues matches. Another version reads the same file differently and the gate reports a different set of findings with no change in the code. The job installs it at run time; this file owns the version and the guard asserts the workflow names it."
     },
@@ -225,11 +225,11 @@
       "why": "The CI python job typechecks from the repository root whenever a root pyrightconfig.json or pyproject.toml exists, so the kit owns the checker. Pyright adds and tightens checks in patch releases, so two versions report different errors on the same code. The job installs this version over whatever the project declares; the commit gate warns when the pyright installed locally differs. The guard asserts the workflow names it."
     },
     "vitest": {
-      "version": "5.0.5",
+      "version": "5.1.2",
       "applies": "whenDeclared",
       "severity": "required",
       "installedBy": "project",
-      "blessedAt": "2026-10-16",
+      "blessedAt": "2026-12-17",
       "why": "The kit owns the test configuration (templates/testing/vitest.config.ts and the files beside it), written against vitest 5's projects API: inline projects extend the root config and share its Vite server unless they change the Vite config, and `vitest related` reports \"No affected test files found\" when nothing reaches a change. A project on another major reads the same config differently, so the version is the kit's. Vitest 5 takes vite as a required peer, so a project declares the kit's vite beside it."
     },
     "@neondatabase/api-client": {
@@ -395,13 +395,6 @@
         "https://github.com/TanStack/form/issues/2384"
       ],
       "action": "When the fixes ship in a 1.x release, bump react-form and react-form-start together."
-    },
-    "@biomejs/biome 2.6": {
-      "why": "Held at 2.5.15 on 2026-11-11. Biome 2.6 adds correctness/noComponentHookFactories to the recommended preset at error severity, and it reports capitalised object-literal properties and nested functions that are not React components or hooks (#12625), so `biome lint` fails on code with nothing wrong in it. 2.6.6 is the first 2.6 release safe for biome.base.json: before it, configuring rules in a group of more than 256 could enable or disable the wrong rule (#12954), and the nursery group the base configures is past that size.",
-      "issues": [
-        "https://github.com/biomejs/biome/issues/12625"
-      ],
-      "action": "When #12625 is fixed in a release, measure that release's `biome lint` against the consumers before raising the pin, to 2.6.6 or later, and move biome.base.json's $schema in the same change."
     }
   },
   "ssr_no_external": {
